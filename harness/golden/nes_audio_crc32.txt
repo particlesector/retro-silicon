@@ -118,3 +118,11 @@ apu_reset-len_ctrs_enabled 73 0x50d64a47
 apu_reset-4017_written 99 0x3380b191
 instr_misc-04 172 0x87b80d78
 instr_misc 260 0x3df480ed
+mapperel-colordreams 330 0xdf7be392
+mapperel-bnrom 330 0x66c364c0
+mapperel-gxrom 330 0x43e0aa8e
+rs-banks-camerica 330 0xc0a38838
+rs-banks-nina03 330 0xc0a38838
+rs-banks-sachen 330 0xc0a38838
+rs-banks-namco108 330 0xc0a38838
+rs-banks-quattro 330 0xc0a38838

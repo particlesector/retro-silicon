@@ -4,7 +4,7 @@ The NES as far as it's built:
 - the 2A03's CPU (`cpu/6502` with `DECIMAL = 0`), its APU (`audio/apu-2a03`), and its DMC and OAM DMA;
 - the 2C02 PPU (`video/ppu-2c02`);
 - 2 KB of RAM mirrored to `$1FFF`;
-- a cartridge (below): PRG ROM in the board's memory; CHR ROM in block RAM, or on the Tang Nano 20K in its SDRAM; 8 KB of CHR RAM; 8 KB of PRG RAM at `$6000` if the ROM has any; and the mappers NROM, UxROM, CNROM, AxROM, MMC1, MMC3, MMC6 and MMC2 (`nes_cart`);
+- a cartridge (below): PRG ROM in the board's memory; CHR ROM in block RAM, or on the Tang Nano 20K in its SDRAM; 8 KB of CHR RAM; 8 KB of PRG RAM at `$6000` if the ROM has any; and the mappers NROM, UxROM, CNROM, AxROM, MMC1, MMC3, MMC6 and MMC2, and the discrete boards Color Dreams, BNROM, NINA-001, GxROM, Camerica's BF909x and Quattro, NINA-03/06, Sachen's SA-0037 and Namco 108 (`nes_cart`);
 - two standard controllers, driven by an input player (a script of buttons by frame) or by registers, for live input.
 
 The test shell loads ROMs, runs the system and reads results, frame CRCs and whole frames. A save-state controller saves and loads the whole system. The picture goes out as HDMI at 720p. Reads of `$4000`-`$5FFF` other than `$4015`, `$4016` and `$4017` give open bus (the last value on the data bus), and writes there other than the APU's, `$4014` and `$4016` do nothing.
@@ -21,6 +21,15 @@ The test shell loads ROMs, runs the system and reads results, frame CRCs and who
 | 4 | MMC3 (TxROM) | 8 KB PRG and 1 or 2 KB CHR banks in both modes, its mirroring, PRG RAM enable and write protect, and its scanline IRQ (revision B) |
 | 4 | MMC6 (HKROM, StarTropics), register `2C` bit 4 | MMC3, with 1 KB of PRG RAM at `$7000-$7FFF` (mirrored) in two 512-byte halves, each enabled for reads and for writes by `$A001` bits 7-4 (upper half, then lower), all of it by `$8000` bit 5; a half not enabled for reads is open bus, as is `$6000-$6FFF` |
 | 9 | MMC2 (PxROM) | An 8 KB PRG bank at `$8000`, the last three after it; two 4 KB CHR banks for each half of the pattern tables, picked by latches the PPU's reads of tiles `$FD` and `$FE` flip; its mirroring |
+| 11 | Color Dreams | A 32 KB PRG bank (bits 1-0) and an 8 KB CHR bank (bits 7-4) by a write to `$8000-$FFFF` |
+| 34 | BNROM (CHR RAM) | A 32 KB PRG bank by a write to `$8000-$FFFF` |
+| 34 | NINA-001 (CHR ROM) | `$7FFD` a 32 KB PRG bank (bit 0), `$7FFE` and `$7FFF` 4 KB CHR banks at `$0000` and `$1000`; PRG RAM takes the writes too |
+| 66 | GxROM | A 32 KB PRG bank (bits 5-4) and an 8 KB CHR bank (bits 1-0) by a write to `$8000-$FFFF` |
+| 71 | Camerica BF909x | A 16 KB bank at `$8000` by a write to `$C000-$FFFF`, the last at `$C000`; a write to `$8000-$9FFF` (Fire Hawk's BF9097) sets one-screen mirroring from bit 4 |
+| 79 | NINA-03/06 | A 32 KB PRG bank (bit 3) and an 8 KB CHR bank (bits 2-0) by a write to `$4100-$5FFF` with address bit 8 set |
+| 148 | Sachen SA-0037 | The same banks by a write to `$8000-$FFFF` |
+| 206 | Namco 108 (DxROM) | MMC3's `$8000` and `$8001` only: R0-R7 as MMC3's in mode 0, no mirroring control (the header's) or IRQ |
+| 232 | Camerica Quattro | A 64 KB block (bits 4-3) by a write to `$8000-$BFFF` and a 16 KB page in it at `$8000` (bits 1-0) by a write to `$C000-$FFFF`; `$C000` the block's last page |
 
 They behave as MesenCE's do, for the golden frames: MMC1 ignores a write in the cycle after another (the second write of a read-modify-write instruction) unless bit 7 is set, and powers up with one-screen mirroring and its last bank at `$C000`; MMC2 powers up with both latches at `$FE`, and a latch's new bank applies from the PPU's next address, so the read that flips it still sees the old one; MMC3 powers up with R0-R7 = 0, 2, 4, 5, 6, 7, 0, 1, vertical mirroring and PRG RAM off, and counts a rise of the PPU's A12 after it has been low for 3 CPU cycles. A bank number past the end wraps; for MMC1's ROMs whose size isn't a power of 2 (blargg's 80 KB ones), the harness lays PRG out as 256 KB, each bank a copy of the bank MesenCE's modulo gives. No bus conflicts. A ROM with no PRG RAM, by its NES 2.0 header, has open bus at `$6000`; an iNES 1.0 ROM gets 8 KB, as MesenCE gives it.
 

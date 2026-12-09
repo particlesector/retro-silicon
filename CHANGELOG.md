@@ -145,6 +145,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `systems/game-boy`: on the Game Boy, a frame with the LCD off read as shade 0 where MesenCE has the screen's blank white, outside the four shades (31 in its CRC), so Q*bert, Primal Rage, Pocahontas and other games that turn the LCD off at a checked frame failed; `gb_sys` now reads such a blank frame as 31 until the PPU draws again; the first frame after the LCD goes on stays shade 0, as MesenCE's is (a test checks both).
 - `systems/game-boy`: the Color's HBlank DMA moved a block as line 0 started after VBlank, where STAT reads mode 0 for a dot, so a DMA across VBlank ended a line early (A Bug's Life and others a frame ahead of MesenCE); it now moves blocks only in HBlank proper (`gb_ppu`'s `hblank`, which replaces `mode`). `harness`: `RS_GB_FRAME_LOG=<dir>` writes each frame's CRC and LCDC as a check runs, and `gb_roms_test`'s trace marks each frame's end, to find where a game parts from another emulator.
 
+- `systems/nes`: the mappers 11 (Color Dreams), 34 (BNROM and NINA-001), 66 (GxROM), 71 (Camerica BF909x, with Fire Hawk's one-screen mirroring), 79 (NINA-03/06), 148 (Sachen SA-0037), 206 (Namco 108) and 232 (Camerica Quattro), checked by Holy Mapperel's ROMs for 11, 34 and 66 and by retro-silicon's own NES test ROMs (`testroms/nes`, built with cc65) for the rest.
+
 ### Changed
 
 - `audio/apu-gb` 0.2.0: the DMG's or the Color's quirks are picked by a port, `cgb`, not the `CGB` parameter, so one build can be either.
