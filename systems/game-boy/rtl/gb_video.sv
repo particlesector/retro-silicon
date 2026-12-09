@@ -20,10 +20,13 @@
 //
 // The display checks each line as it starts showing it, as a2600_video does: it has come (a count
 // of lines whole, from the T-cycles: 144 a frame, the ones a short frame leaves out counted at its
-// end). A display frame whose system wasn't waiting for its request (it was stopped, or late) is
-// drawn black, as a2600_video's is, so the last picture a capture sees lit is the frame the system
-// stopped on; a line that hasn't come counts in `late` (and shows the buffer as it is). In a
-// working system `late` never moves.
+// end). A display frame whose system wasn't waiting for its request is drawn black if the system
+// was stopped (`live` low), as a2600_video's is, so the last picture a capture sees lit is the
+// frame the system stopped on; if it was running but late (a game that turns the LCD off and on
+// drops the blank frame it was in, and the frame after takes longer than a display frame; or the
+// system isn't keeping pace), it shows the buffer as it is, as a real screen keeps its picture. A
+// line that hasn't come counts in `late` (and shows the buffer as it is). In a working system
+// `late` never moves.
 //
 // The video CRC, for the test shell, is a2600_video's: a toggle of `cap_t` asks for the CRC of the
 // display frame that the next request starts (its TMDS symbols, the data islands' packets as 0:
@@ -47,6 +50,7 @@ module gb_video #(
     input  logic        ce,          // a T-cycle
     input  logic        frame_done,  // with ce: a frame ends
     input  logic        waiting,
+    input  logic        live,        // running: not stopped, at a limit or held in reset
     output logic        req,
     input  logic        cap_t,
     output logic [31:0] crc,
@@ -82,7 +86,7 @@ module gb_video #(
     logic [7:0]  frame_rows; // lines of this frame counted or owed
     logic [7:0]  owe;
     logic [15:0] n_rows, g_rows, p_rows;
-    logic        p_waiting, req_t, req_seen, req_last;
+    logic        p_waiting, p_live, req_t, req_seen, req_last;
     wire         line_due = ce && !frame_done && lt == 9'(T_LINE - 1) && ln + 8'd1 >= 8'(LEAD) &&
                             frame_rows < 8'(H);
     always_ff @(posedge clk)
@@ -112,6 +116,7 @@ module gb_video #(
 
     cdc_sync #(.W(16)) u_rows (.clk(pclk), .d(g_rows), .q(p_rows));
     cdc_sync u_wait (.clk(pclk), .d(waiting), .q(p_waiting));
+    cdc_sync u_live (.clk(pclk), .d(live), .q(p_live));
     cdc_sync u_req (.clk, .d(req_t), .q(req_seen));
 
     always_ff @(posedge clk) begin
@@ -145,7 +150,7 @@ module gb_video #(
     logic [7:0] col, row;
     logic [2:0] sx, sy;
     // The frame the request starts (pend_*), taken at the request, and the one being shown (cur_*).
-    logic        pend_ok, cur_ok;
+    logic        pend_ok, cur_ok, pend_lit, cur_lit;
     logic [15:0] pend_base, cur_base;
     logic        slate;
 
@@ -183,11 +188,13 @@ module gb_video #(
             if (hy == 12'(REQ_Y)) begin
                 req_t     <= !req_t;
                 pend_ok   <= p_waiting;
+                pend_lit  <= p_waiting || p_live;
                 pend_base <= rows_now;
             end
         end
         if (hframe) begin
             cur_ok   <= pend_ok;
+            cur_lit  <= pend_lit;
             cur_base <= pend_base;
         end
         // The line's check, as its first display line starts (row and sy are set by now).
@@ -199,6 +206,8 @@ module gb_video #(
             req_t   <= 1'b0;
             pend_ok <= 1'b0;
             cur_ok  <= 1'b0;
+            pend_lit <= 1'b0;
+            cur_lit  <= 1'b0;
         end
     end
 
@@ -207,7 +216,7 @@ module gb_video #(
     logic [1:0] on_d;
     logic [23:0] grey, crgb;
     always_ff @(posedge pclk) begin
-        on_d <= {on_d[0], x_on && y_on && cur_ok};
+        on_d <= {on_d[0], x_on && y_on && cur_lit};
         case (fb_q[1:0])
             2'd0: grey <= 24'hFFFFFF;
             2'd1: grey <= 24'hAAAAAA;

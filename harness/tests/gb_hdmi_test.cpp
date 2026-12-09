@@ -39,6 +39,7 @@ public:
         uint32_t crc = 0;
         bool timing = true;   // syncs, blanking and the black border where they belong
         bool picture = true;  // the picture is `expect`'s
+        unsigned lit = 0;     // the picture's pixels that aren't black
     };
     std::vector<Result> frames;
     const std::vector<uint32_t>* expect = nullptr;  // each Game Boy pixel's colour, 0xRRGGBB
@@ -67,6 +68,7 @@ public:
         if (act) {
             uint32_t rgb = static_cast<uint32_t>(px.d[2]) << 16 | px.d[1] << 8 | px.d[0];
             bool pic = x >= kX0 && x < kX0 + 800 && y >= kY0 && y < kY0 + 720;
+            if (pic && rgb != 0) cur_.lit++;
             if (!pic) {
                 if (rgb != 0) cur_.timing = false;
             } else if (expect && rgb != (*expect)[((y - kY0) / 5) * 160 + (x - kX0) / 5]) {
@@ -253,4 +255,45 @@ TEST_CASE("Game Boy HDMI: the Game Boy makes a frame in at most 98.7% of a displ
     INFO(frames << " frames in " << shown << " display frames");
     CHECK(shown <= 0.987 * frames + 0.03);  // + the last frame's part, read late
     CHECK(shown >= 0.98 * frames);
+}
+
+TEST_CASE("Game Boy HDMI: a display frame the running Game Boy isn't ready for shows its picture; a stopped one's is black") {
+    // A game that turns the LCD off and on misses a display frame's request (the LCD's restart
+    // drops the blank frame it was in), as does a system running without pacing: the display shows
+    // the frame buffer then, not black. Only a stopped system's display frames are black, so the
+    // last picture a capture sees lit is the frame it stopped on.
+    auto r = rom("dmg-acid2");
+    if (!r) {
+        WARN("skipped: dmg-acid2 isn't fetched");
+        return;
+    }
+    Receiver rx;
+    auto link = rig::make_gb_hdmi_sim([&rx](uint32_t s) { rx(s); });
+    rig::shell::Client client(*link);
+    rig::gb::Console gb(client);
+    gb.hold_reset();
+    REQUIRE_FALSE(gb.load(r->rom, r->boot));
+    gb.pace(false);
+    gb.run();
+    while (gb.frames() < 60) {
+    }
+    CHECK(gb.lcd_ons() >= 1);  // the boot ROM turns the LCD on
+    size_t n0 = rx.frames.size();
+    while (rx.frames.size() < n0 + 3) {
+        gb.frames();
+    }
+    for (size_t i = n0; i < n0 + 3; i++) {
+        INFO("running, display frame " << i);
+        CHECK(rx.frames[i].lit > 10000);
+    }
+    gb.stop_frame(gb.frames() + 1);
+    gb.wait_stopped();
+    size_t n1 = rx.frames.size();
+    while (rx.frames.size() < n1 + 3) {
+        gb.frames();
+    }
+    for (size_t i = n1 + 1; i < n1 + 3; i++) {
+        INFO("stopped, display frame " << i);
+        CHECK(rx.frames[i].lit == 0);
+    }
 }
