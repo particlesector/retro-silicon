@@ -4,7 +4,7 @@ Our own test ROMs for the NES, for mappers no public test ROM covers (Holy Mappe
 
 | ROM | Mapper | Tests |
 | --- | --- | --- |
-| `banks_m71` | 71, Camerica BF909x | Each 16 KB bank at `$8000` by a write to `$C000-$FFFF`, and the last 16 KB fixed at `$C000` (128 KB of PRG, CHR RAM) |
+| `banks_m71` | 71, Camerica BF909x | Each 16 KB bank at `$8000` by a write to `$C000-$FFFF`, and the last 16 KB fixed at `$C000` (128 KB of PRG, CHR RAM); then the mirroring: a write to `$8001` leaves the header's, and a write of `$10` to `$9000` gives one-screen mirroring on the lower page, shown by a row written at `$2800` (from Micro Machines and Fire Hawk) |
 | `banks_m79` | 79, NINA-03/06 | Each 32 KB PRG bank (bit 3) and 8 KB CHR bank (bits 2-0) by a write to `$4100`; `$5F00` is a mirror of the register, and `$4200` (address bit 8 clear) isn't one (64 KB of each) |
 | `banks_m148` | 148, Sachen SA-0037 | The same banks by writes to `$8000-$FFFF` |
 | `banks_m206` | 206, Namco 108 | R6 and R7's 8 KB PRG banks at `$8000` and `$A000` and the last 16 KB fixed at `$C000`; R0 and R1's 2 KB CHR banks (their bit 0 ignored) and R2-R5's 1 KB banks (128 KB of PRG, 64 KB of CHR) |

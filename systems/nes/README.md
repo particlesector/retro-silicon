@@ -25,7 +25,7 @@ The test shell loads ROMs, runs the system and reads results, frame CRCs and who
 | 34 | BNROM (CHR RAM) | A 32 KB PRG bank by a write to `$8000-$FFFF` |
 | 34 | NINA-001 (CHR ROM) | `$7FFD` a 32 KB PRG bank (bit 0), `$7FFE` and `$7FFF` 4 KB CHR banks at `$0000` and `$1000`; PRG RAM takes the writes too |
 | 66 | GxROM | A 32 KB PRG bank (bits 5-4) and an 8 KB CHR bank (bits 1-0) by a write to `$8000-$FFFF` |
-| 71 | Camerica BF909x | A 16 KB bank at `$8000` by a write to `$C000-$FFFF`, the last at `$C000`; a write to `$8000-$9FFF` (Fire Hawk's BF9097) sets one-screen mirroring from bit 4 |
+| 71 | Camerica BF909x | A 16 KB bank at `$8000` by a write to `$C000-$FFFF`, the last at `$C000`; a write to `$9000` itself (Fire Hawk's BF9097) sets one-screen mirroring, the lower page if bit 4 is set (Codemasters' games write `$8000` at boot, which changes nothing), as MesenCE has it |
 | 79 | NINA-03/06 | A 32 KB PRG bank (bit 3) and an 8 KB CHR bank (bits 2-0) by a write to `$4100-$5FFF` with address bit 8 set |
 | 148 | Sachen SA-0037 | The same banks by a write to `$8000-$FFFF` |
 | 206 | Namco 108 (DxROM) | MMC3's `$8000` and `$8001` only: R0-R7 as MMC3's in mode 0, no mirroring control (the header's) or IRQ |

@@ -193,7 +193,7 @@ mapperel-mmc2 330 0x368413bf frame - holy-mapperel/testroms/M9_P128K_C64K.nes
 mapperel-colordreams 330 0x8b468e0e frame - holy-mapperel/testroms/M11_P64K_C64K_V.nes
 mapperel-bnrom 330 0xe0d173b0 frame - holy-mapperel/testroms/M34_P128K_CR8K_H.nes
 mapperel-gxrom 330 0x0c8a6b70 frame - holy-mapperel/testroms/M66_P64K_C16K_V.nes
-rs-banks-camerica 330 0x993e871f frame - nes-roms/banks_m71.nes
+rs-banks-camerica 330 0xab88134d frame - nes-roms/banks_m71.nes
 rs-banks-nina03 330 0x020b214c frame - nes-roms/banks_m79.nes
 rs-banks-sachen 330 0x18e95416 frame - nes-roms/banks_m148.nes
 rs-banks-namco108 330 0x412c76bd frame - nes-roms/banks_m206.nes

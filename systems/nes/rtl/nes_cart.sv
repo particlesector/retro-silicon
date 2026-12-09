@@ -47,8 +47,10 @@
 // bits 1-0; BNROM's PRG bank all of it; NINA-001's registers are $7FFD (32 KB
 // PRG bank, bit 0), $7FFE and $7FFF (4 KB CHR banks at $0000 and $1000), its
 // PRG RAM taking the writes too; Camerica's 16 KB bank at $8000 comes from
-// $C000-$FFFF's writes, the last 16 KB fixed at $C000, and a write to
-// $8000-$9FFF (Fire Hawk's BF9097) sets one-screen mirroring from bit 4;
+// $C000-$FFFF's writes, the last 16 KB fixed at $C000, and a write to $9000
+// itself (Fire Hawk's BF9097; Codemasters' games write $8000 at boot, which
+// changes nothing) sets one-screen mirroring, the lower page if bit 4 is set,
+// as MesenCE has it;
 // NINA-03/06 takes writes at $4100-$5FFF where the address's bit 8 is set
 // ($E100 = $4100) and Sachen SA-0037 at $8000-$FFFF: a 32 KB PRG bank (bit 3)
 // and an 8 KB CHR bank (bits 2-0); Namco 108 is MMC3's $8000 and $8001 only
@@ -218,9 +220,9 @@ module nes_cart #(
                 default: n1_chr1 <= wdata[3:0];
             endcase
         if (reg_wr) begin
-            if (is_cam && addr[14:13] == 2'd0) begin
+            if (is_cam && addr == 16'h9000) begin  // exactly $9000, as MesenCE: Codemasters' games write $8000
                 cam_1s   <= 1'b1;
-                cam_page <= wdata[4];
+                cam_page <= !wdata[4];             // bit 4 set: the lower page
             end
             if (is_q && !addr[14])
                 q_block <= wdata[4:3];
