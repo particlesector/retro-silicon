@@ -283,6 +283,7 @@ module gb_sys #(
     // stepping 2 dots at a time at normal speed and 1 at double speed: 70,226 dots, or 70,225.
     logic [16:0] t_off;
     logic        lcd_was, white_next, dbl_speed;
+    logic [15:0] lcd_ons;  // times the LCD has turned on since reset (play's meter: the frames it drops)
     wire         lcd_on     = lcdc[7];
     wire         blank      = ce && !lcd_on && !lcd_was && t_off == 17'(T_PER_FRAME + (dbl_speed ? 1 : 2));
     wire         frame_done = ce && (frame_end || frame_cut || blank);
@@ -294,6 +295,7 @@ module gb_sys #(
             t_off      <= 17'd1;
             lcd_was    <= 1'b0;
             white_next <= 1'b0;
+            lcd_ons    <= '0;
             ser_count  <= '0;
         end else begin
             if (ce) begin
@@ -301,7 +303,10 @@ module gb_sys #(
                 lcd_was <= lcd_on;
                 if (!lcd_on) t_off <= lcd_was || blank ? 17'd1 : t_off + 17'd1;
                 if (frame_done) white_next <= 1'b0;
-                if (lcd_on && !lcd_was) white_next <= !(CGB && cart_cfg[5]) || t_off > 17'd5000;
+                if (lcd_on && !lcd_was) begin
+                    white_next <= !(CGB && cart_cfg[5]) || t_off > 17'd5000;
+                    lcd_ons    <= lcd_ons + 16'd1;
+                end
             end
             if (frame_done) frames <= frames + 32'd1;
             if (ser_tx_valid) ser_count <= ser_count + 32'd1;
@@ -403,7 +408,8 @@ module gb_sys #(
     logic [31:0] v_crc;
     logic [15:0] v_shown, v_late;
 
-    wire v_waiting = pace_wait && ctrl[0] && !rst && !scanning && !at_limit;
+    wire v_live    = ctrl[0] && !rst && !scanning && !at_limit;
+    wire v_waiting = pace_wait && v_live;
 
     always_ff @(posedge clk) begin
         v_crc_seen <= v_crc_t;
@@ -463,7 +469,7 @@ module gb_sys #(
         gb_video #(.CGB(CGB)) u_video (
             .clk, .rst, .ce, .frame_done, .fb_ra(v_ra), .fb_q(v_q), .cgb_hw(cart_cfg[5]),
             .a_valid(a_vl), .a_l, .a_r,
-            .waiting(v_waiting), .req(v_req),
+            .waiting(v_waiting), .live(v_live), .req(v_req),
             .cap_t(v_cap_t), .crc(v_crc), .crc_ok(v_crc_ok), .crc_t(v_crc_t),
             .shown(v_shown), .late(v_late),
             .pclk, .tmds0, .tmds1, .tmds2);
@@ -479,7 +485,7 @@ module gb_sys #(
         assign tmds0    = '0;
         assign tmds1    = '0;
         assign tmds2    = '0;
-        wire unused_video = &{1'b0, pclk, v_waiting, v_cap_t};
+        wire unused_video = &{1'b0, pclk, v_waiting, v_live, v_cap_t};
     end
 
     // ---- The shell's bus ----
@@ -522,6 +528,7 @@ module gb_sys #(
             5'h14: reg_q = byte_of({11'd0, cart_cfg}, r[1:0]);
             5'h15: reg_q = byte_of(waits, r[1:0]);
             5'h16: reg_q = byte_of(cram_writes, r[1:0]);
+            5'h17: reg_q = byte_of({16'd0, lcd_ons}, r[1:0]);
             default: ;
         endcase
     end

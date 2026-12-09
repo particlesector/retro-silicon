@@ -170,6 +170,7 @@ uint32_t Console::sound_crc() { return get32(kSoundCrc); }
 uint32_t Console::cart_head() { return get32(kCartHead); }
 uint8_t Console::lcdc() { return c_.peek(kRegs + kLcdc, 1)[0]; }
 uint32_t Console::waits() { return get32(kWaits); }
+uint32_t Console::lcd_ons() { return get32(kLcdOns); }
 uint32_t Console::cart_writes() { return get32(kCartWrites); }
 
 std::vector<uint8_t> Console::cart_ram(const std::vector<uint8_t>& rom) {
