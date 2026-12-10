@@ -58,6 +58,7 @@ enum Reg : uint32_t {
     kCartCfg = 0x50,    // 3 bytes: gb_cart's mbc (bits 2-0), rtc (3), rumble (4), rom_log2 (12-8), ram_log2 (20-16)
     kWaits = 0x54,      // 4 bytes, read-only: clocks the system waited on the ROM since reset
     kCartWrites = 0x58,  // 4 bytes, read-only: T-cycles the system has written cartridge RAM since reset
+    kLcdOns = 0x5C,     // 4 bytes, read-only: times the LCD has turned on since reset
 };
 
 // A cartridge's controller and sizes from its header, as MesenCE takes them (systems/game-boy's
@@ -111,6 +112,7 @@ public:
     static constexpr const char* kNoMbc = "the system hasn't got this cartridge's controller";
     static constexpr const char* kNoColor = "the system is built without the Game Boy Color";
     uint32_t waits();      // clocks the system waited on the ROM since reset
+    uint32_t lcd_ons();    // times the LCD has turned on since reset: each can drop a display frame's request
     // The cartridge's RAM as `rom`'s header sizes it, read with the system held in reset (which this
     // does).
     std::vector<uint8_t> cart_ram(const std::vector<uint8_t>& rom);
