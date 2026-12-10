@@ -1821,10 +1821,19 @@ input = [[100, 8], [110, 0], [200, 8], [210, 0]]
 # mappers and sizes (the ROMs differ only in their headers). It writes its
 # results on screen. zlib licence. The build writes every ROM into testroms/.
 
+[sources.nes-roms]
+# retro-silicon's own NES test ROMs (testroms/nes, Apache-2.0), for mappers no public test covers;
+# built with cc65 2.19 (testroms/nes's README).
+dir = "nes"
+license = "Apache-2.0"
+credit = "retro-silicon"
+build = ["make"]
+
 [sources.holy-mapperel]
 git = "https://github.com/pinobatch/holy-mapperel"
 commit = "4e48b59432b5f1d3c011ac830e40ddf7ed5bbc61"
-build = ["make", "testroms/M1_P128K_C128K.nes"]
+build = ["make", "testroms/M1_P128K_C128K.nes", "testroms/M11_P64K_C64K_V.nes", "testroms/M34_P128K_CR8K_H.nes",
+         "testroms/M66_P64K_C16K_V.nes"]
 license = "Zlib"
 credit = "Holy Mapperel by Damian Yerrick"
 
@@ -2042,5 +2051,85 @@ path = "testroms/M9_P128K_C64K.nes"
 sha256 = "04bb2e1aa4f16ee2d89c33318c631202ea3aa0db88858e3483e520dffc13a47a"
 needs = "cpu, ppu, mmc2"
 covers = "MMC2 (PxROM, Punch-Out!!'s): 128 KB of PRG ROM, 64 KB of CHR ROM in 4 KB banks switched by the PPU's reads of tiles $FD and $FE"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "mapperel-colordreams"
+source = "holy-mapperel"
+path = "testroms/M11_P64K_C64K_V.nes"
+sha256 = "356984a81d0afcacfc24548e0b01ecef3caefc7b80b62f698e72aa04b8855529"
+needs = "cpu, ppu, colordreams"
+covers = "Color Dreams (mapper 11): 32 KB PRG banks and 8 KB CHR banks from one register"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "mapperel-bnrom"
+source = "holy-mapperel"
+path = "testroms/M34_P128K_CR8K_H.nes"
+sha256 = "2c5d9267096a501a0b5afe13410fa1bfe2a6ee978ec6da6f58ad5e41d659ae90"
+needs = "cpu, ppu, bnrom"
+covers = "BNROM (mapper 34 with CHR RAM): 32 KB PRG banks"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "mapperel-gxrom"
+source = "holy-mapperel"
+path = "testroms/M66_P64K_C16K_V.nes"
+sha256 = "75a3082ea9fe4c04745e121a563bd7b32e8f44ef3d4d70558d495d36ce1ce963"
+needs = "cpu, ppu, gxrom"
+covers = "GxROM (mapper 66): 32 KB PRG banks and 8 KB CHR banks from one register"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "rs-banks-camerica"
+source = "nes-roms"
+path = "banks_m71.nes"
+sha256 = "faec73d18b577ddf83624fe3c3b7dc7831d1cf31d5b79f458ad46173f05be648"
+needs = "cpu, ppu, camerica"
+covers = "Camerica BF909x (mapper 71): a 16 KB PRG bank at $8000, the last fixed at $C000"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "rs-banks-nina03"
+source = "nes-roms"
+path = "banks_m79.nes"
+sha256 = "a9b9a9d610d8edfcf609702ccf0654a202465d8c9628cdbca9da99870070f9a7"
+needs = "cpu, ppu, nina03"
+covers = "NINA-03/06 (mapper 79): 32 KB PRG and 8 KB CHR banks from $4100 and its mirrors"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "rs-banks-sachen"
+source = "nes-roms"
+path = "banks_m148.nes"
+sha256 = "4453575c35b8ca61a14ad2b18b1832b76e580f793043968430a553870fa73b6d"
+needs = "cpu, ppu, sachen"
+covers = "Sachen SA-0037 (mapper 148): 32 KB PRG and 8 KB CHR banks from $8000-$FFFF"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "rs-banks-namco108"
+source = "nes-roms"
+path = "banks_m206.nes"
+sha256 = "25c7fa25ee79d9c3a355979c7565880b4397761f6335e9ad4a42afa50e77d02a"
+needs = "cpu, ppu, namco108"
+covers = "Namco 108 (mapper 206, DxROM): MMC3's PRG and CHR registers without its modes, mirroring or IRQ"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "rs-banks-quattro"
+source = "nes-roms"
+path = "banks_m232.nes"
+sha256 = "30b8d22edbc6467c0d66e960d1c80ce914dc527b1db5988874959423ca219b91"
+needs = "cpu, ppu, quattro"
+covers = "Camerica Quattro (mapper 232): a 64 KB block and a 16 KB page in it"
 check = "frame"
 frames = 300

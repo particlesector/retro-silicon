@@ -146,6 +146,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `systems/game-boy`: the Color's HBlank DMA moved a block as line 0 started after VBlank, where STAT reads mode 0 for a dot, so a DMA across VBlank ended a line early (A Bug's Life and others a frame ahead of MesenCE); it now moves blocks only in HBlank proper (`gb_ppu`'s `hblank`, which replaces `mode`). `harness`: `RS_GB_FRAME_LOG=<dir>` writes each frame's CRC and LCDC as a check runs, and `gb_roms_test`'s trace marks each frame's end, to find where a game parts from another emulator.
 
 - `systems/game-boy`: register `5C`, the times the LCD has turned on since reset, so a host measuring the frame rate can tell the frames an LCD restart drops from lost speed.
+- `systems/nes`: the mappers 11 (Color Dreams), 34 (BNROM and NINA-001), 66 (GxROM), 71 (Camerica BF909x, with Fire Hawk's one-screen mirroring), 79 (NINA-03/06), 148 (Sachen SA-0037), 206 (Namco 108) and 232 (Camerica Quattro), checked by Holy Mapperel's ROMs for 11, 34 and 66 and by retro-silicon's own NES test ROMs (`testroms/nes`, built with cc65) for the rest.
 
 ### Changed
 

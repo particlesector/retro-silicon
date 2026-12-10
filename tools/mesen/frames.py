@@ -52,8 +52,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SUPPORTED = {"cpu", "ppu", "apu", "apu frame counter", "controllers", "reset", "unstable opcodes",  # what systems/nes has so far
-             "uxrom", "cnrom", "axrom", "mmc1", "mmc3", "mmc2"}
-MAPPERS = {0, 1, 2, 3, 4, 7, 9}  # NROM, MMC1, UxROM, CNROM, MMC3, AxROM, MMC2
+             "uxrom", "cnrom", "axrom", "mmc1", "mmc3", "mmc2", "colordreams", "bnrom", "gxrom", "camerica",
+             "nina03", "sachen", "namco108", "quattro"}
+MAPPERS = {0, 1, 2, 3, 4, 7, 9,  # NROM, MMC1, UxROM, CNROM, MMC3, AxROM, MMC2
+           11, 34, 66, 71, 79, 148, 206, 232}  # Color Dreams, BNROM, GxROM, Camerica, NINA-03/06, Sachen, Namco 108, Quattro
 MARGIN = 30                 # frames after MesenCE's result before the golden frame
 
 LUA = """

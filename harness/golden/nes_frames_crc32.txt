@@ -190,3 +190,11 @@ mapperel-mmc1-battery 330 0x64e17edc frame - holy-mapperel/testroms/M1_P128K_C12
 mapperel-mmc3-cr8k 330 0xd1c0d43e frame - holy-mapperel/testroms/M4_P128K_CR8K.nes
 mapperel-mmc3-c256k 330 0xde84878f frame - holy-mapperel/testroms/M4_P256K_C256K.nes
 mapperel-mmc2 330 0x368413bf frame - holy-mapperel/testroms/M9_P128K_C64K.nes
+mapperel-colordreams 330 0x8b468e0e frame - holy-mapperel/testroms/M11_P64K_C64K_V.nes
+mapperel-bnrom 330 0xe0d173b0 frame - holy-mapperel/testroms/M34_P128K_CR8K_H.nes
+mapperel-gxrom 330 0x0c8a6b70 frame - holy-mapperel/testroms/M66_P64K_C16K_V.nes
+rs-banks-camerica 330 0xab88134d frame - nes-roms/banks_m71.nes
+rs-banks-nina03 330 0x020b214c frame - nes-roms/banks_m79.nes
+rs-banks-sachen 330 0x18e95416 frame - nes-roms/banks_m148.nes
+rs-banks-namco108 330 0x412c76bd frame - nes-roms/banks_m206.nes
+rs-banks-quattro 330 0x3177c7ca frame - nes-roms/banks_m232.nes
