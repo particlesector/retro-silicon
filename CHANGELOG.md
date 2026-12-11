@@ -150,6 +150,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- `tools/mesen`: what `frames.py` (NES) and `gb_frames.py` (Game Boy) share is in `mesen.py`, ready for the next system's script: MesenCE's settings, firmware and saves, the headless run, input scripts, parallel runs, writing a golden list, and the Lua each generated script starts with (`LUA_PRELUDE`: CRCs of the screen and of memory, the input script, the dump); `frames.py --only` now keeps the list's other lines, as `gb_frames.py --only` does. The golden lists they write are unchanged.
 - `audio/apu-gb` 0.2.0: the DMG's or the Color's quirks are picked by a port, `cgb`, not the `CGB` parameter, so one build can be either.
 - `systems/game-boy`: `gameboy`'s pixel is its colour (`pix_color`, a clock after its dot) rather than its shade, its boot ROM's port is 12 bits wide and reads back (`boot_q`), and `m_last` covers the Color's DMA to video RAM; the Tang Nano 20K's Game Boy is built without the Color (it needs 77 of its 46 block RAMs).
 - `systems/game-boy`: on the Color, OAM DMA conflicts as MesenCE has it, on three buses (video RAM, `$0000-$7FFF`, `$A000-$FDFF`), not the Game Boy's two, and a DMA from work RAM reads it at its own address while the CPU has the cartridge's bus: games that wait for the DMA in a loop in ROM ran into its bytes and crashed; `gb_test` checks both models with a ROM of its own.
