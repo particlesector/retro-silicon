@@ -107,9 +107,10 @@ def saves(home: Path, rom: Path, sav: Path | None, ext: str) -> None:
 
 def testrunner(mesen, home: Path, rom: Path, lua: Path, timeout: int = 900) -> str:
     """Runs `rom` in headless MesenCE with the Lua script `lua` (emu.stop ends it); returns what the
-    script printed."""
+    script printed. MesenCE's test runner stops a run itself after `timeout` seconds too (its own
+    default is 100, after which it exits with -1 and the script's output so far)."""
     env = dict(os.environ, HOME=str(home))
-    p = subprocess.run(["xvfb-run", "-a", str(mesen), "--testrunner", str(rom), str(lua)],
+    p = subprocess.run(["xvfb-run", "-a", str(mesen), "--testrunner", f"--timeout={timeout}", str(rom), str(lua)],
                        capture_output=True, text=True, timeout=timeout, env=env)
     return p.stdout
 

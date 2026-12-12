@@ -44,7 +44,7 @@ then depend on it by name, for example `retro-silicon:common:uart`.
 | `systems/` | Top levels that wire components together |
 | `boards/` | Pins, clocks and the bitstream build for each board |
 | `harness/` | C++ test harness core: the link interface, UART models, test-shell client, tests and the Verilator backend |
-| `testroms/` | Test-ROM manifests (the NES's `manifest.toml`, the Atari 2600's `manifest-2600.toml`, the Game Boy's `manifest-gb.toml`, with its boot ROMs and the SM83's per-instruction tests: sources, SHA-256 sums, expected results), the fetch script, and the source of our own 2600 test cartridges (`a2600/`); the ROMs themselves aren't committed |
+| `testroms/` | Test-ROM manifests (the NES's `manifest.toml`, the Atari 2600's `manifest-2600.toml`, the Game Boy's `manifest-gb.toml`, with its boot ROMs and the SM83's per-instruction tests, the Master System's `manifest-sms.toml`, with the Z80's: sources, SHA-256 sums, expected results), the fetch script, and the source of our own 2600 test cartridges (`a2600/`); the ROMs themselves aren't committed |
 | `cmake/` | Shared CMake helpers |
 | `tools/` | Host tools: the MesenCE test-ROM runner and golden-frame generator, Stella's for the Atari 2600 (`stella-frames`), and `frame.py` (frame to PNG, frame diff) |
 | `docs/` | Conventions and design decisions |

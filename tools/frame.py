@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""NES frames: render one to PNG, or compare two.
+"""NES and Master System frames: render one to PNG, or compare two.
 
-usage: tools/frame.py png FRAME OUT.png
-       tools/frame.py diff A B [--png OUT.png]
+usage: tools/frame.py [--system nes|sms] png FRAME OUT.png
+       tools/frame.py [--system nes|sms] diff A B [--png OUT.png]
 
-A frame file is 240 lines of 256 hex values, the PPU's output for each pixel
-({emphasis BGR, colour}, 0-1ff), as `rig-run --dump` and `tools/mesen/frames.py
---dump` write them. Colours come from a generated NTSC palette (Bisqwit's
-method), close to a real NES but for viewing only: comparisons use the values.
+An NES frame file is 240 lines of 256 hex values, the PPU's output for each
+pixel ({emphasis BGR, colour}, 0-1ff), as `rig-run --dump` and
+`tools/mesen/frames.py --dump` write them. Colours come from a generated NTSC
+palette (Bisqwit's method), close to a real NES but for viewing only:
+comparisons use the values. A Master System frame (--system sms) is 192, 224
+or 240 lines of 256, each the 6-bit colour as palette RAM holds it (red in
+bits 0-1, green 2-3, blue 4-5), as `tools/mesen/sms_frames.py --dump` writes
+them; each 2-bit channel shows as 0, 85, 170 or 255.
 
 diff prints how many pixels differ and where the first differences are, and
 exits 1 if any do; --png writes A dimmed, with differing pixels in magenta.
@@ -21,18 +25,25 @@ import sys
 import zlib
 
 W, H = 256, 240
+SMS_LINES = (192, 224, 240)
 
 
-def read_frame(path):
+def read_frame(path, system="nes"):
     rows = []
     with open(path) as f:
         for line in f:
             line = line.strip()
             if line and not line.startswith("#"):
                 rows.append([int(v, 16) for v in line.split()])
-    if len(rows) != H or any(len(r) != W for r in rows):
-        sys.exit(f"{path}: not a {W}x{H} frame")
+    heights = SMS_LINES if system == "sms" else (H,)
+    if len(rows) not in heights or any(len(r) != W for r in rows):
+        sys.exit(f"{path}: not a {W}x{'/'.join(map(str, heights))} frame")
     return rows
+
+
+def sms_rgb(pixel):
+    """RGB of a Master System colour: each 2-bit channel scaled to 8 bits."""
+    return tuple(((pixel >> s) & 3) * 85 for s in (0, 2, 4))
 
 
 def nes_rgb(pixel):
@@ -76,7 +87,7 @@ def write_png(path, pixels):
         raw += line + line
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2 * W, 2 * H, 8, 2, 0, 0, 0))
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2 * W, 2 * len(pixels), 8, 2, 0, 0, 0))
     png += chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
     with open(path, "wb") as f:
         f.write(png)
@@ -84,6 +95,7 @@ def write_png(path, pixels):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--system", choices=("nes", "sms"), default="nes")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("png")
     p.add_argument("frame")
@@ -94,26 +106,31 @@ def main():
     d.add_argument("--png")
     args = ap.parse_args()
 
+    rgb = sms_rgb if args.system == "sms" else nes_rgb
     if args.cmd == "png":
-        f = read_frame(args.frame)
-        write_png(args.out, [[nes_rgb(v) for v in row] for row in f])
+        f = read_frame(args.frame, args.system)
+        write_png(args.out, [[rgb(v) for v in row] for row in f])
         return 0
 
-    a, b = read_frame(args.a), read_frame(args.b)
-    diffs = [(x, y) for y in range(H) for x in range(W) if a[y][x] != b[y][x]]
+    a, b = read_frame(args.a, args.system), read_frame(args.b, args.system)
+    if len(a) != len(b):
+        print(f"{len(a)} lines vs {len(b)}")
+        return 1
+    h = len(a)
+    diffs = [(x, y) for y in range(h) for x in range(W) if a[y][x] != b[y][x]]
     lines = sorted({y for _, y in diffs})
     print(f"{len(diffs)} pixels differ, on {len(lines)} lines")
     for x, y in diffs[:10]:
         print(f"  ({x}, {y}): {a[y][x]:03x} vs {b[y][x]:03x}")
     if args.png:
         out = []
-        for y in range(H):
+        for y in range(h):
             row = []
             for x in range(W):
                 if a[y][x] != b[y][x]:
                     row.append((255, 0, 255))
                 else:
-                    r, g, bl = nes_rgb(a[y][x])
+                    r, g, bl = rgb(a[y][x])
                     row.append((r // 3, g // 3, bl // 3))
             out.append(row)
         write_png(args.png, out)

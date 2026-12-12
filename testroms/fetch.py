@@ -5,7 +5,8 @@
 usage: testroms/fetch.py [--dest DIR]
 
 The NES's ROMs are in manifest.toml, the Atari 2600's in manifest-2600.toml,
-the Game Boy's (and its boot ROMs and the SM83's tests) in manifest-gb.toml.
+the Game Boy's (and its boot ROMs and the SM83's tests) in manifest-gb.toml,
+the Master System's and the Game Gear's (and the Z80's tests) in manifest-sms.toml.
 DIR defaults to $RS_TESTROMS, else ~/.cache/retro-silicon/testroms. Files land
 in DIR/<source>/<path>. A file already there with the right sum is kept; a sum
 mismatch is an error. A source with `url` is downloaded; one with `git`,
@@ -38,7 +39,8 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).parent
-MANIFESTS = [HERE / "manifest.toml", HERE / "manifest-2600.toml", HERE / "manifest-gb.toml"]
+MANIFESTS = [HERE / "manifest.toml", HERE / "manifest-2600.toml", HERE / "manifest-gb.toml",
+             HERE / "manifest-sms.toml"]
 
 
 def sha256(path):
