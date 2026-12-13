@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // systems/master-system's sms_sys through its test shell, in the sim, as a board runs it: ZEXDOC's
 // first 200 frames print its header and first tests to the SDSC console and cartridge RAM alike,
-// none failing. systems/master-system's sms_roms_test runs ZEXDOC and ZEXALL on the bare system (to
-// the end with RS_SMS_LONG=1). Skipped when the ROMs aren't fetched (testroms/fetch.py).
+// none failing; and FluBBa's VDPTest's first page, after its input script's presses, is MesenCE's
+// frame. systems/master-system's sms_roms_test runs ZEXDOC and ZEXALL (to the end with RS_SMS_LONG=1)
+// and every frame check on the bare system. Skipped when the ROMs aren't fetched (testroms/fetch.py).
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -37,6 +38,22 @@ TEST_CASE("sms_sys: ZEXDOC's first tests through the shell") {
     INFO(r.detail << " (" << r.notes << ")");
     CHECK(r.passed);
     CHECK(r.notes.find(" 0 bytes") == std::string::npos);
+}
+
+TEST_CASE("sms_sys: VDPTest's first page through the shell") {
+    const char* env = std::getenv("RS_TESTROMS");
+    const std::string roms = env ? env : RS_TESTROMS;
+    const auto golden = rig::sms::load_golden(RS_SMS_GOLDEN);
+    auto g = std::find_if(golden.begin(), golden.end(), [](auto& x) { return x.id == "vdptest-data"; });
+    REQUIRE(g != golden.end());
+    REQUIRE(!g->input.empty());
+    const auto rom = read_file(roms + "/" + g->path);
+    if (rom.empty()) SKIP("no " << roms << "/" << g->path);
+    auto link = rig::make_sms_sim();
+    auto r = rig::sms::frame_test(*link, *g, rom, RS_SMS_BUILD_ID);
+    INFO(r.detail << " (" << r.notes << ")");
+    CHECK(r.passed);
+    CHECK(r.crc32 == g->crc);
 }
 
 TEST_CASE("sms_sys: a cartridge too big for its room") {

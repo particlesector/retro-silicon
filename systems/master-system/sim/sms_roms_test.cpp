@@ -2,17 +2,25 @@
 // The Master System against MesenCE's results for the test ROMs of
 // testroms/manifest-sms.toml (harness/golden/sms_frames_crc32.txt): every ROM
 // whose `needs` the system has so far runs from power-up, without a BIOS, on
-// the console and a Sega-mapper cartridge (sms_cart_top), a T-state every 2
-// clocks. A ROM checked by its text (check = "zex": ZEXDOC and ZEXALL, which
-// print to the SDSC debug console and to cartridge RAM at once) must end with
-// "Tests complete" and no " expected " (a test's CRC differing) in cartridge
-// RAM from $8000, where MesenCE's check reads it, and the SDSC console must
-// have printed the same text; it must end within twice the frames MesenCE
-// took. Until the VDP (S3), frames are counts of T-states (sms's frame_end).
+// the console and a Sega-mapper cartridge (sms_cart_top), a master clock tick
+// every 2 clocks, with its input script (the keys held from each frame on).
 //
-// ZEXDOC and ZEXALL take 267,420 and 316,800 frames in MesenCE, over an hour
-// each in the sim: by default each runs to frame kShortFrames only, and the
-// text so far must show no test failing. RS_SMS_LONG=1 runs them to the end.
+// A ROM checked by its frame (check = "frame") must give MesenCE's CRC-32 at
+// the golden line's frame: the picture's pixels as sms_sys takes them (2 bytes
+// a pixel, the colour as CRAM holds it, then 0, row by row). The ROMs that
+// share a file and an input script share a run. RS_SMS_DUMP=<dir> writes each
+// checked frame to <dir>/<id>.txt as `sms_frames.py --dump` writes MesenCE's,
+// for `tools/frame.py --system sms diff`.
+//
+// A ROM checked by its text (check = "zex": ZEXDOC and ZEXALL, which print to
+// the SDSC debug console and to cartridge RAM at once) must end with "Tests
+// complete" and no " expected " (a test's CRC differing) in cartridge RAM from
+// $8000, where MesenCE's check reads it, and the SDSC console must have
+// printed the same text; it must end within twice the frames MesenCE took.
+// ZEXDOC and ZEXALL take 267,420 and 316,800 frames in MesenCE, hours each in
+// the sim: by default each runs to frame kShortFrames only, and the text so
+// far must show no test failing. RS_SMS_LONG=1 runs them to the end.
+//
 // RS_SMS_ONLY=<id>[,<id>...] runs just those, RS_SMS_TRACE=1 prints the SDSC
 // console's text as it comes. Skipped when the ROMs aren't fetched
 // (testroms/fetch.py).
@@ -42,14 +50,35 @@ namespace {
 namespace fs = std::filesystem;
 
 // What the system has so far (the manifest's `needs`; harness's rig::sms::system_has() is the same).
-const std::set<std::string> kHas = {"cpu", "cart ram"};
+const std::set<std::string> kHas = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt"};
 constexpr long kShortFrames = 3000;
 
 struct Rom {
-    std::string id, check, result, path;
+    std::string id, check, result, path, input;
     long frames = 0;
+    int lines = 0;
+    uint32_t crc = 0;
     std::set<std::string> needs;
 };
+
+// An input script ("frame:keys, ..."): the keys held from each frame on.
+std::vector<std::pair<long, uint8_t>> parse_input(const std::string& v) {
+    std::vector<std::pair<long, uint8_t>> out;
+    std::istringstream s(v);
+    std::string item;
+    while (std::getline(s, item, ',')) {
+        auto c = item.find(':');
+        if (c != std::string::npos) out.emplace_back(std::stol(item.substr(0, c)), static_cast<uint8_t>(std::stoi(item.substr(c + 1))));
+    }
+    return out;
+}
+
+// CRC-32 (zlib's), as crc32 and sms_frames.py take it.
+uint32_t crc_update(uint32_t c, uint8_t b) {
+    c ^= b;
+    for (int k = 0; k < 8; k++) c = c & 1 ? (c >> 1) ^ 0xEDB88320u : c >> 1;
+    return c;
+}
 
 std::string unquote(std::string v) {
     v.erase(0, v.find_first_not_of(" \t"));
@@ -92,8 +121,12 @@ std::vector<Rom> read_golden(const std::string& file, const std::map<std::string
         if (line.empty() || line[0] == '#') continue;
         std::istringstream s(line);
         Rom r;
-        std::string model, lines, crc;
-        s >> r.id >> model >> r.frames >> lines >> crc >> r.check >> r.result >> r.path;
+        std::string model, crc, extra;
+        s >> r.id >> model >> r.frames >> r.lines >> crc >> r.check >> r.result >> r.path;
+        r.crc = static_cast<uint32_t>(std::stoul(crc, nullptr, 16));
+        for (size_t i; (i = r.path.find("%20")) != std::string::npos;) r.path.replace(i, 3, " ");
+        while (s >> extra)
+            if (extra.rfind("input=", 0) == 0) r.input = extra.substr(6);
         auto it = needs.find(r.id);
         if (it != needs.end()) r.needs = it->second;
         out.push_back(r);
@@ -105,15 +138,25 @@ bool has_all(const std::set<std::string>& needs) {
     return std::all_of(needs.begin(), needs.end(), [](const std::string& n) { return kHas.count(n) != 0; });
 }
 
+struct Frame {
+    uint32_t crc = 0;
+    int lines = 0;
+    std::vector<uint8_t> pixels;  // 256 a line, as many lines as it has
+};
+
 struct Run {
     std::string sdsc;     // the SDSC console's text
     std::string cram;     // cartridge RAM's 16 KB from $8000
     long frames = 0;      // frames ended when it stopped
     long stop_frame = -1;  // ...when the SDSC console's "suspend emulation" came
     bool halted = false;
+    std::map<long, Frame> at;  // the frames asked for, by the count of frames ended
 };
 
-Run run(const std::vector<uint8_t>& image, long limit, bool trace) {
+// Runs from power-up until `limit` frames have ended (or, `zex`, the SDSC console's "suspend
+// emulation"), with the input script, keeping the frames `want` asks for.
+Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
+        const std::vector<std::pair<long, uint8_t>>& input = {}, const std::set<long>& want = {}) {
     auto ctx = std::make_unique<VerilatedContext>();
     auto m = std::make_unique<Vsms_cart_top>(ctx.get());
     int log2 = 14;
@@ -136,7 +179,7 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace) {
     m->rom_log2 = static_cast<uint8_t>(log2);
     m->keys = 0;
     m->keys2 = 0;
-    m->ce = 0;
+    m->ce_m = 0;
     // Cartridge RAM zeroed (MesenCE's power-up: its RAM all 0s), through the shell port in reset.
     m->rst = 1;
     m->sh_sel = 1;
@@ -153,29 +196,50 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace) {
     clock();
     while (m->clearing) clock();
 
+    Frame f;
+    uint32_t crc = 0xFFFFFFFFu;
+    f.pixels.assign(256 * 240, 0);
+    size_t next_key = 0;
     bool phase = false;
     while (r.frames < limit) {
-        m->ce = phase;
+        while (next_key < input.size() && input[next_key].first <= r.frames) m->keys = input[next_key++].second;
+        m->ce_m = !phase;
         phase = !phase;
         m->eval();
-        bool ce = m->ce;
-        if (ce && m->sdsc_valid) {
+        if (m->sdsc_valid) {
             char ch = static_cast<char>(m->sdsc_data);
             r.sdsc += ch;
             if (trace) std::fputc(ch, stderr);
         }
-        bool stop = ce && m->sdsc_stop;
-        bool fe = ce && m->frame_end;
+        if (m->pix_we) {
+            crc = crc_update(crc_update(crc, m->pix_color), 0);
+            if (m->pix_y < 240) f.pixels[m->pix_y * 256 + m->pix_x] = m->pix_color;
+        }
+        bool stop = m->sdsc_stop;
+        bool fe = m->frame_end;
+        int lines = m->lines;
         clock();
-        if (fe) r.frames++;
-        if (stop && r.stop_frame < 0) {
+        if (fe) {
+            r.frames++;
+            if (want.count(r.frames)) {
+                Frame k;
+                k.crc = ~crc;
+                k.lines = lines;
+                k.pixels.assign(f.pixels.begin(), f.pixels.begin() + 256 * lines);
+                r.at[r.frames] = k;
+            }
+            crc = 0xFFFFFFFFu;
+        }
+        if (zex && stop && r.stop_frame < 0) {
             r.stop_frame = r.frames;
             break;
         }
     }
     r.halted = m->cpu_halt;
     // Cartridge RAM from $8000 (bank 0): 16 KB, which ZEXALL-SMS clears to spaces before it prints.
-    m->ce = 0;
+    m->ce_m = 0;
+    clock();
+    clock();
     m->sh_sel = 1;
     for (uint32_t i = 0; i < 16384; i++) {
         m->sh_addr = static_cast<uint16_t>(i);
@@ -195,7 +259,59 @@ std::string tail(const std::string& s, size_t n = 600) { return s.size() > n ? "
 
 } // namespace
 
-TEST_CASE("Master System: the test ROMs' results match MesenCE's") {
+TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
+    if (!fs::exists(fs::path(RS_TESTROMS) / "flubba-vdp")) SKIP("test ROMs not found: run testroms/fetch.py");
+    auto needs = read_needs(RS_SMS_MANIFEST);
+    auto golden = read_golden(RS_SMS_GOLDEN, needs);
+    std::string only = std::getenv("RS_SMS_ONLY") ? std::string(",") + std::getenv("RS_SMS_ONLY") + "," : "";
+    const char* dump = std::getenv("RS_SMS_DUMP");
+
+    // The ROMs to run, a run for each file and input script.
+    std::map<std::pair<std::string, std::string>, std::vector<Rom>> groups;
+    for (const auto& g : golden)
+        if (g.check == "frame" && has_all(g.needs) && (only.empty() || only.find("," + g.id + ",") != std::string::npos))
+            groups[{g.path, g.input}].push_back(g);
+    if (groups.empty()) SKIP("no frame-checked ROMs selected");
+
+    std::vector<std::pair<std::string, std::string>> keys;
+    for (auto& [k, v] : groups) keys.push_back(k);
+    std::vector<Run> runs(keys.size());
+    std::vector<std::thread> pool;
+    for (size_t i = 0; i < keys.size(); i++)
+        pool.emplace_back([&, i] {
+            std::ifstream f(fs::path(RS_TESTROMS) / keys[i].first, std::ios::binary);
+            std::vector<uint8_t> image((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            std::set<long> want;
+            long last = 0;
+            for (const auto& g : groups[keys[i]]) { want.insert(g.frames); last = std::max(last, g.frames); }
+            runs[i] = image.empty() ? Run{} : run(image, last, false, false, parse_input(keys[i].second), want);
+        });
+    for (auto& t : pool) t.join();
+
+    for (size_t i = 0; i < keys.size(); i++)
+        for (const auto& g : groups[keys[i]]) {
+            auto it = runs[i].at.find(g.frames);
+            INFO(g.id << " (" << g.path << ") at frame " << g.frames);
+            REQUIRE(it != runs[i].at.end());
+            const Frame& f = it->second;
+            if (dump) {
+                std::ofstream o(fs::path(dump) / (g.id + ".txt"));
+                for (int y = 0; y < f.lines; y++) {
+                    for (int x = 0; x < 256; x++) {
+                        char h[4];
+                        std::snprintf(h, sizeof h, x ? " %02x" : "%02x", f.pixels[y * 256 + x]);
+                        o << h;
+                    }
+                    o << "\n";
+                }
+            }
+            std::printf("%s: frame %ld, %d lines, CRC %08x (MesenCE's %08x)\n", g.id.c_str(), g.frames, f.lines, f.crc, g.crc);
+            CHECK(f.lines == g.lines);
+            CHECK(f.crc == g.crc);
+        }
+}
+
+TEST_CASE("Master System: ZEXDOC and ZEXALL match MesenCE's results") {
     if (!fs::exists(fs::path(RS_TESTROMS) / "zexall-sms")) SKIP("test ROMs not found: run testroms/fetch.py");
     auto needs = read_needs(RS_SMS_MANIFEST);
     auto golden = read_golden(RS_SMS_GOLDEN, needs);
@@ -217,7 +333,7 @@ TEST_CASE("Master System: the test ROMs' results match MesenCE's") {
             std::vector<uint8_t> image((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             // MesenCE's result came 30 frames before the golden line's frame (sms_frames.py's margin).
             long mesen = todo[i].frames - 30;
-            runs[i] = image.empty() ? Run{} : run(image, long_run ? 2 * mesen : kShortFrames, trace);
+            runs[i] = image.empty() ? Run{} : run(image, long_run ? 2 * mesen : kShortFrames, trace, true);
         });
     for (auto& t : pool) t.join();
 

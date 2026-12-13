@@ -86,6 +86,19 @@ void Console::run() { put32(kCtrl, 1, 1); }
 uint8_t Console::status() { return c_.peek(kRegs + kStatus, 1)[0]; }
 uint32_t Console::frames() { return get32(kFrames); }
 uint32_t Console::cycles() { return get32(kCycles); }
+uint32_t Console::frame_crc() { return get32(kFrameCrc); }
+int Console::frame_lines() { return static_cast<int>(get32(kFrameLines) & 0x1FF); }
+void Console::run_to_frame(uint32_t n) {
+    stop_frame(n);
+    run();
+    uint32_t last = 0, still = 0;
+    while (!(status() & kStopped)) {
+        const uint32_t now = cycles();
+        still = now == last ? still + 1 : 0;
+        last = now;
+        if (still > 50) throw RigError("the system stopped counting T-states at " + std::to_string(now));
+    }
+}
 uint16_t Console::pc() { return static_cast<uint16_t>(get32(kPc - 2) >> 16); }
 uint32_t Console::sdsc_count() { return get32(kSdscCount); }
 
@@ -119,6 +132,16 @@ std::vector<Golden> load_golden(const std::string& file) {
         if (!s) throw RigError(file + ": bad line: " + line);
         g.crc = static_cast<uint32_t>(std::stoul(crc, nullptr, 16));
         g.path = spaces(g.path);
+        for (std::string extra; s >> extra;) {
+            if (extra.rfind("input=", 0) != 0) continue;
+            std::istringstream in(extra.substr(6));
+            for (std::string item; std::getline(in, item, ',');) {
+                auto c = item.find(':');
+                if (c == std::string::npos) throw RigError(file + ": bad input script: " + line);
+                g.input.emplace_back(static_cast<uint32_t>(std::stoul(item.substr(0, c))),
+                                     static_cast<uint8_t>(std::stoul(item.substr(c + 1))));
+            }
+        }
         out.push_back(g);
     }
     return out;
@@ -159,7 +182,7 @@ std::map<std::string, std::set<std::string>> load_needs(const std::string& manif
 }
 
 const std::set<std::string>& system_has() {
-    static const std::set<std::string> has = {"cpu", "cart ram"};
+    static const std::set<std::string> has = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt"};
     return has;
 }
 
@@ -263,6 +286,60 @@ TestResult zex_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom
             return finish("no \"Tests complete\" within " + std::to_string(limit) + " frames (MesenCE's came at " +
                           std::to_string(mesen) + ")");
         if (g.result != "pass") return finish("passed where MesenCE's result is " + g.result);
+        return finish("");
+    } catch (const RigError& e) {
+        return finish(e.what());
+    }
+}
+
+TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom, std::optional<uint32_t> build_id) {
+    TestResult r;
+    r.name = g.id;
+    auto t0 = std::chrono::steady_clock::now();
+    shell::Client client(link);
+    Console sms(client);
+
+    auto finish = [&](std::string detail) {
+        r.passed = detail.empty();
+        r.detail = std::move(detail);
+        r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (!r.notes.empty()) r.notes += "; ";
+        r.notes += std::to_string(client.stats.commands) + " commands in " + std::to_string(client.stats.attempts) +
+                   " attempts";
+        return r;
+    };
+
+    try {
+        if (g.model != "sms") return finish("a ROM for the " + g.model);
+        if (g.check != "frame") return finish("not a frame check: " + g.check);
+        auto info = client.info();
+        if (info.version != shell::kVersion)
+            return finish("shell protocol version " + std::to_string(info.version) + ", expected " +
+                          std::to_string(shell::kVersion));
+        if (build_id && info.build_id != *build_id)
+            return finish("build ID " + hex(info.build_id, 8) + ", expected " + hex(*build_id, 8) +
+                          ": the wrong bitstream is loaded");
+        sms.hold_reset();
+        if (auto e = sms.load(rom)) return finish(*e);
+        r.bytes = rom.size();
+        sms.set_keys(0);
+        // The system stops at each frame the script changes the keys at (as sms_roms_test changes
+        // them, once that many frames have ended), then at the golden frame.
+        for (auto [at, keys] : g.input) {
+            if (at >= g.frames) break;
+            if (at > 0) sms.run_to_frame(at);
+            sms.set_keys(keys);
+        }
+        sms.run_to_frame(g.frames);
+        const uint32_t got = sms.frames();
+        r.crc32 = sms.frame_crc();
+        const int lines = sms.frame_lines();
+        r.notes = "frame " + std::to_string(got) + ", " + std::to_string(lines) + " lines";
+        if (got != g.frames)
+            return finish("stopped at frame " + std::to_string(got) + ", not " + std::to_string(g.frames));
+        if (lines != g.lines)
+            return finish(std::to_string(lines) + " active lines, MesenCE's " + std::to_string(g.lines));
+        if (r.crc32 != g.crc) return finish("frame CRC " + hex(r.crc32, 8) + ", MesenCE's " + hex(g.crc, 8));
         return finish("");
     } catch (const RigError& e) {
         return finish(e.what());

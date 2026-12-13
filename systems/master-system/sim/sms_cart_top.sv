@@ -5,7 +5,7 @@
 module sms_cart_top (
     input  logic         clk,
     input  logic         rst,
-    input  logic         ce,
+    input  logic         ce_m,
     input  logic [4:0]   rom_log2,
     output logic [21:0]  rom_addr,
     input  logic [7:0]   rom_q,
@@ -22,6 +22,12 @@ module sms_cart_top (
     output logic         sdsc_valid,
     output logic         sdsc_stop,
     output logic         frame_end,
+    output logic         pix_we,
+    output logic [7:0]   pix_x,
+    output logic [7:0]   pix_y,
+    output logic [5:0]   pix_color,
+    output logic [8:0]   lines,
+    output logic         ce,
     output logic [15:0]  cpu_pc,
     output logic         cpu_boundary,
     output logic         cpu_halt,
@@ -32,10 +38,11 @@ module sms_cart_top (
     logic [7:0]  cart_wdata, cart_rdata;
 
     sms u_sms (
-        .clk, .rst, .ce, .clearing,
+        .clk, .rst, .ce_m, .clearing,
         .cart_addr, .cart_en, .cart_wr, .cart_hi_wr, .cart_wdata, .cart_rdata, .cart_hi,
         .keys, .keys2, .sdsc_data, .sdsc_valid, .sdsc_stop,
-        .frame_end, .cpu_pc, .cpu_boundary, .cpu_halt);
+        .frame_end, .pix_we, .pix_x, .pix_y, .pix_color, .lines, .ce,
+        .cpu_pc, .cpu_boundary, .cpu_halt);
 
     sms_cart u_cart (
         .clk, .rst,

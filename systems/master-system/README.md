@@ -1,18 +1,22 @@
 # Master System
 
-The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM.
+The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM.
 
-Module `sms`. **In progress** (S2 of the rig's Master System roadmap). The VDP (S3) and the PSG (S5) aren't here yet. Until they are, their ports read $FF and ignore writes, /INT stays high, and a frame is a count of T-states. ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM (below).
+Module `sms`. **In progress** (S3 of the rig's Master System roadmap). The PSG (S5) isn't here yet: its port ignores writes. ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM. FluBBa's SMS VDP Test and sverx's SMS Test Suite give MesenCE's frames (below).
 
 ## Timing
 
-- **T-states:** the system steps one T-state per `ce`, 3.579545 MHz on the console (315/88 MHz: 35/264 of a 27 MHz clock).
-- **Clock-enable spacing:** `ce` must come at least 2 clocks apart, because a read takes block RAM's registered output a clock after its address came.
+- **The master clock:** `ce_m` is the console's 10.738635 MHz (945/88 MHz: 105/264 of a 27 MHz clock). Its ticks must come at least 2 clocks apart, because a read takes block RAM's registered output a clock after its address came.
+- **Dots and T-states:** the VDP takes a dot every 2 master ticks (342 dots a line, 262 lines a frame) and the CPU a T-state every 3 (3.579545 MHz), as on the console. The CPU's T-state (`ce`, an output) comes a clock after its master tick, so its port accesses never share a clock with a dot.
 - **Writes** land at the clock that ends their strobe T-state.
 
 The Master System has no wait states, so the CPU's `wait_req` is low.
 
-**Frames, until the VDP.** A frame is 262 lines of 228 T-states (59,736 T-states, NTSC's), counted from reset. `frame_end` marks the end of each. The VDP will take this over in S3, with its line and frame interrupts.
+**Lining up with MesenCE.** MesenCE's CPU makes a port access, and checks for an interrupt, after a cycle's last T-state; the Z80 here does its port accesses at the end of T3, as the chip does, and samples /INT in an instruction's last T-state. Two settings make the two agree, both found against FluBBa's H counter page:
+- **`START_CYCLE` = 3:** the VDP starts at dot 3 of line 0 (MesenCE's comment puts its own at 1, from the CPU's start), so the counters the CPU reads come out as MesenCE's.
+- **/INT a T-state late:** the VDP's interrupt reaches the CPU a T-state after it rises, keeping it as far from the port accesses as MesenCE has it. Without it, the misc page's two "IRQ HCount" tests fail.
+
+`CPU_PHASE` and `DOT_PHASE` pick the master tick each T-state and dot falls on; 0 for both matches. MesenCE starts its VDP at a random line (0 to 200) each run. Here it starts at line 0 (`START_LINE`), and the golden frames are pictures that don't depend on the start.
 
 ## The memory map
 
@@ -34,7 +38,7 @@ The export console's I/O chip decodes only A7, A6 and A0:
 | 1 0 | the VDP's data port ($BE) | the VDP's control port ($BF) |
 | 1 1 | read: joypad port A ($DC) | read: joypad port B ($DD) |
 
-The VDP, its counters and the PSG come in S3 and S5. Until then they read $FF and ignore writes.
+The PSG comes in S5; until then its writes do nothing.
 
 - **Port $3E, memory control.** These bits are used: 6 turns the cartridge's slot off, 4 turns work RAM off, and 2 turns the joypad ports off (they then read $FF). A BIOS hands over with $AB: the cartridge, work RAM and I/O on, with the BIOS, card and expansion slots off. That is the state from reset here, with no BIOS, card or expansion slot.
 - **Port $3F, I/O control.** Bits 0-3 make TR-A, TH-A, TR-B and TH-B inputs. Bits 4-7 are their levels when they are outputs. From reset it is $0F, with all four inputs.
@@ -45,20 +49,36 @@ The VDP, its counters and the PSG come in S3 and S5. Until then they read $FF an
 | $DC | 2: down | 2: up | TR-A (1: button 2) | 1: button 1 | 1: right | 1: left | 1: down | 1: up |
 | $DD | TH-B | TH-A | 1 | 1 (no reset button) | TR-B (2: button 2) | 2: button 1 | 2: right | 2: left |
 
-Every bit is active low: 0 means pressed (1: is controller 1, 2: is controller 2). TH's rising edge latches the VDP's H counter on the console; that comes with the VDP.
+Every bit is active low: 0 means pressed (1: is controller 1, 2: is controller 2). A rising TH, A or B, latches the VDP's H counter: a port $3F write that takes a pin from 0 to 1, as an output, or from an output's 0 to an input (which reads 1).
 
 - **Interrupt acknowledge:** the bus floats, so the CPU reads $FF. In IM 0 that is RST $38, and in IM 2 the vector is at I:$FF.
-- **Pause:** Pause is wired to /NMI. Here it is sampled once a frame, as line 261 starts, which is where MesenCE's VDP samples it. The Z80 takes /NMI on its rising edge, so a press gives one NMI however long it is held.
+- **Pause:** Pause is wired to /NMI. Here the VDP samples it once a frame, as its V counter becomes 261, which is where MesenCE's VDP samples it. The Z80 takes /NMI on its rising edge, so a press gives one NMI however long it is held.
 - **The SDSC debug console** is an emulator's port and does nothing on the console itself; port $FD and port $FC read as the joypad ports. Each byte written to port $FD comes out on `sdsc_*`, the way blargg's Game Boy ROMs print over the serial port. A write of 1 to port $FC, the console's "suspend emulation" command, sets `sdsc_stop`. ZEXDOC and ZEXALL send it when they finish.
+
+## The VDP (`sms_vdp`)
+
+The 315-5246 in its Master System mode (mode 4), dot by dot, after MesenCE's model of it:
+
+- **The line:** 342 dots, 262 lines (NTSC). The picture is 256 pixels by 192, 224 or 240 lines (M1, M3 with M2). The V counter reads as the chip's, jumping back at $DA (192 lines) or $EA (224); the H counter, latched on TH, is the dot count halved with its jump from $93 to $E9.
+- **VRAM:** 16 KB in two 8K × 8 banks, even and odd bytes, so the fetches read a 16-bit word at a time on one port (A). The other (B) serves the CPU's slots, its data-port reads and the clear after a reset.
+- **The fetches**, in each active line's dots, as MesenCE has them: a name-table word, two sprite evaluations, and a tile's 4 bit planes in each 8 dots; 8 sprites' X, tile and bit planes from dot 264; the next line's evaluation from dot 326. The CPU's slot is any other even dot. In vertical blanking, or with the display off, the evaluation and the slots take turns every 2 dots until dot 256, and every even dot after that is a slot.
+- **The CPU's accesses:** a data port write, and the read that setting an address for reading starts, wait for the next slot; a CRAM write lands in one too. A data port read returns the buffer and refills it at once, as MesenCE does.
+- **The picture:** the background with fine and coarse scroll, the locks of the top 2 rows' horizontal scroll and the right 8 columns' vertical scroll, the left column's mask, tile priority, and up to 8 sprites a line (8 × 8 or 8 × 16, zoomed or not, shifted left 8), the 9th setting the overflow flag.
+- **Sprite collision** is checked on every line with the display on. Outside the picture the sprites still collide, though they draw nothing and can't overflow (FluBBa's "Offscreen Y, col"; MesenCE misses this one). There, port A fetches the sprites the blanking evaluation found, so the CPU's slots don't change.
+- **Interrupts:** the frame interrupt at dot 315 of the line after the picture (as the V counter becomes $C1 with 192 lines), and the line interrupt from its counter (register 10), on `irq`. Reading the status clears both.
+- **`frame_end`:** as the line after the picture starts, where MesenCE's frames end.
+
+Not here: the legacy TMS9918 modes (the VDP draws mode 4 whatever the mode bits), the Master System I's VDP quirks, and PAL.
 
 ## The state without a BIOS
 
-After a reset the system zeroes work RAM and puts $AB at `$C000`; `clearing` is high meanwhile, and `ce` must stay low until it ends. That is where a BIOS leaves its last write to port $3E, and programs built with devkitSMS read it back from there.
+After a reset the system zeroes work RAM and VRAM and puts $AB at `$C000`; `clearing` is high meanwhile, and `ce_m` must stay low until it ends. That is where a BIOS leaves its last write to port $3E, and programs built with devkitSMS read it back from there.
 
 The rest matches what MesenCE does without a BIOS, so the golden frames match:
 - port $3E starts at $AB and port $3F at $0F;
 - the CPU starts from its reset: PC, I, R and the interrupt state are 0 and the other registers are $FFFF;
-- the cartridge's RAM starts zeroed; the host loads it.
+- the cartridge's RAM starts zeroed; the host loads it;
+- the VDP's registers, CRAM and flags are as a BIOS leaves them (MesenCE's): the display on in mode 4, the frame interrupt pending and enabled, the sprite overflow flag set, the name table at $3800 and the sprite table at $3F00, and CRAM with the BIOS's palette.
 
 ## The cartridge (`sms_cart`)
 
@@ -82,8 +102,8 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 | Port | Dir | Width | Meaning |
 | --- | --- | --- | --- |
 | `clk`, `rst` | in | 1 | Clock; synchronous reset |
-| `ce` | in | 1 | One T-state, at least 2 clocks apart |
-| `clearing` | out | 1 | Zeroing work RAM after a reset: hold `ce` low until it ends |
+| `ce_m` | in | 1 | A master clock tick, at least 2 clocks apart |
+| `clearing` | out | 1 | Zeroing work RAM and VRAM after a reset: hold `ce_m` low until it ends |
 | `cart_addr`, `cart_wdata` | out | 16, 8 | The CPU's address and data |
 | `cart_en` | out | 1 | Port $3E enables the cartridge's slot |
 | `cart_wr` | out | 1 | A write lands at this clock (the slot on) |
@@ -94,17 +114,23 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 | `keys2` | in | 6 | Controller 2: 2, 1, right, left, down, up |
 | `sdsc_data`, `sdsc_valid` | out | 8, 1 | A byte written to port $FD |
 | `sdsc_stop` | out | 1 | A write of 1 to port $FC |
-| `frame_end` | out | 1 | A frame ends |
+| `frame_end` | out | 1 | A frame ends: the line after the picture starts |
+| `pix_we` | out | 1 | A pixel of the picture, at `pix_x`, `pix_y` |
+| `pix_x`, `pix_y` | out | 8, 8 | Its place |
+| `pix_color` | out | 6 | Its colour as CRAM holds it: red in bits 0-1, green 2-3, blue 4-5 |
+| `lines` | out | 9 | The picture's lines: 192, 224 or 240 |
+| `ce` | out | 1 | A CPU T-state |
 | `cpu_pc`, `cpu_boundary`, `cpu_halt` | out | 16, 1, 1 | The CPU's `dbg_pc`, `dbg_boundary` and `halt` |
 
 ## sms_sys, under the test shell
 
 `sms_sys` puts the system under the test shell ([`debug/test-shell`](../../components/debug/test-shell/)):
 - the cartridge's ROM is in block RAM (`ROM_LOG2`, 256 KB by default) and its 32 KB of RAM sits in `sms_cart`;
-- T-states come at `T_NUM`/`T_DEN` of the clock;
+- the master clock ticks at `M_NUM`/`M_DEN` of the clock;
+- it takes each frame's CRC-32 as its pixels come, in `sms_frames.py`'s format (2 bytes a pixel, the colour then 0, row by row);
 - the host runs and stops the system by register.
 
-It stops between T-states, so stopping and starting leave it exactly as if it had run on.
+It stops between master ticks, so stopping and starting leave it exactly as if it had run on.
 
 | Shell address | Holds |
 | --- | --- |
@@ -121,33 +147,38 @@ It stops between T-states, so stopping and starting leave it exactly as if it ha
 | `0x0C` | 1 | Read-only: bit 0 stopped at a limit, 1 running, 2 the SDSC console's "suspend emulation" came, 3 the CPU is halted |
 | `0x10` | 4 | Stop once this many frames have ended since reset; 0 never |
 | `0x14` | 4 | Read-only: frames ended since reset |
+| `0x18` | 4 | Read-only: the last frame's CRC-32 |
+| `0x1C` | 2 | Read-only: the last frame's lines |
 | `0x20` | 4 | Read-only: bytes written to the SDSC console since reset |
 | `0x24` | 2 | `keys`, then `keys2` |
 | `0x2A` | 2 | Read-only: the CPU's PC |
 | `0x2C` | 2 | Read-only: the room for the cartridge's ROM and RAM, log2 |
 | `0x50` | 1 | The cartridge's ROM's size, log2 (14 to 22): its banks wrap there |
 
-The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end.
+The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end. `rig::sms::frame_test` runs a frame check: it stops at each frame the ROM's input script changes the keys at, then at the golden frame, and reads its CRC and lines.
 
 ## Tests
 
-- **`sms_test`:** small programs report what they read through the SDSC port. Five tests cover:
-  - the state without a BIOS ($AB at `$C000`), work RAM's mirror, and the ports that read the open bus;
+- **`sms_test`:** small programs report what they read through the SDSC port. Six tests cover:
+  - the state without a BIOS ($AB at `$C000`), work RAM's mirror, the ports that read the open bus, and the VDP's status from reset;
   - the Sega mapper's three slots, with bank wrap and the fixed first 1 KB;
   - its RAM's two banks at `$8000` and at `$C000` with work RAM off;
   - the cartridge's slot and I/O off through port $3E, run from code copied to work RAM;
   - the joypad ports with TH and TR as inputs and as outputs;
-  - Pause as one NMI a press.
-- **`sms_roms_test`:** runs each ROM in `testroms/manifest-sms.toml` whose `needs` the system has, against MesenCE's result in `harness/golden/sms_frames_crc32.txt`. A T-state comes every 2 clocks. For now these are ZEXDOC and ZEXALL. Their text in cartridge RAM must match what the SDSC console printed, end with "Tests complete", and have no " expected " (a test's CRC differing). They must also finish within twice MesenCE's frames.
+  - Pause as one NMI a press;
+  - the VDP's 192, 224 and 240-line modes, which no test ROM covers: the V counter's jump and each frame's lines.
+- **`sms_roms_test`:** runs each ROM in `testroms/manifest-sms.toml` whose `needs` the system has, against MesenCE's result in `harness/golden/sms_frames_crc32.txt`. A master tick comes every 2 clocks.
+  - **Frame checks:** FluBBa's VDP Test's six pages and sverx's Test Suite's menu and System Info, each run from power-up with its input script to its golden frame, whose CRC-32 and lines must be MesenCE's. The runs that share a ROM and a script run once, on a thread each (about 80 s). `RS_SMS_DUMP=<dir>` writes each frame there, a row a line in hex, for `tools/frame.py --system sms diff` against `sms_frames.py --dump`.
+  - **ZEXDOC and ZEXALL:** their text in cartridge RAM must match what the SDSC console printed, end with "Tests complete", and have no " expected " (a test's CRC differing). They must also finish within twice MesenCE's frames.
   - The full runs take about 2.5 and 3 hours (267,420 and 316,800 frames). By default each ROM runs to frame 3,000 instead, about 35 of its 67 tests, and the text so far must show none failing.
   - `RS_SMS_LONG=1` runs them to the end.
-- **`harness_test`'s `sms_sys` cases:** ZEXDOC's first 200 frames through the shell, as a board runs it. Also checks the ROM room's limit.
+- **`harness_test`'s `sms_sys` cases:** ZEXDOC's first 200 frames and VDP Test's first page through the shell, as a board runs them. Also checks the ROM room's limit.
 
 ## Status
 
-- **ZEXDOC and ZEXALL:** both pass to the end in `sms_roms_test` with `RS_SMS_LONG=1`. ZEXDOC suspends the SDSC console at frame 267,421 and ZEXALL at 316,798; MesenCE's results come at 267,420 and 316,800, which its check (every 60 frames) rounds up. The text in cartridge RAM matches the SDSC console's text. The two runs took 3 h 45 min together on two threads. Until the VDP (S3), a frame here is 59,736 T-states from reset, not lined up with MesenCE's frames, so the counts can differ by a frame or so.
+- **The VDP:** all 8 frame checks match. On VDP Test, every result is Ok. but MesenCE's own miss on the sprite page ("Offscreen Y, col"), where the golden frame is the hardware's (Gearsystem's) and the core gives it.
+- **ZEXDOC and ZEXALL:** both passed to the end in `sms_roms_test` with `RS_SMS_LONG=1` before the VDP (S2): ZEXDOC suspends the SDSC console at frame 267,421 and ZEXALL at 316,798; MesenCE's results come at 267,420 and 316,800, which its check (every 60 frames) rounds up. The two runs took 3 h 45 min together on two threads. They now run with the VDP's frames and interrupts.
 - **Still to come:**
-  - the VDP (S3), with the frame and line interrupts and the H counter's latch on TH;
   - the PSG (S5);
   - the boards (S4);
   - the other mappers (Codemasters and the Korean ones), as games on hand need them;
@@ -156,11 +187,13 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
 ## References
 
 - SMS Power!'s development documents (smspower.org) on the memory and I/O control ports, the port decoding and the Sega mapper: the facts here, checked against MesenCE.
+- FluBBa's SMS VDP Test (its source and ReadMe): what each VDP test checks, the hardware's collisions in the border included.
 - [MesenCE](https://github.com/SourMesen/Mesen2)'s Master System, read for facts (never copied):
   - the open bus on the Master System II;
   - port $3E's priorities;
   - the joypad ports and TH;
   - the state without a BIOS, $AB at `$C000` included;
   - the Sega mapper's fixed 1 KB, and its RAM at `$C000`;
-  - where Pause is sampled.
+  - where Pause is sampled;
+  - the VDP: its dot schedule of fetches and slots, the counters, the flags and interrupts, the registers and the state without a BIOS.
 - Eric R. Quinn's SDSC debug console (`sdsc.inc` in ZEXALL-SMS's source): ports $FC and $FD and the "suspend emulation" command.

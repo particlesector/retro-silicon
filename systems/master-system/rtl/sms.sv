@@ -6,9 +6,12 @@
 // debug console's port as a byte stream. The cartridge is outside, on
 // `cart_*` (sms_cart: the Sega mapper and its RAM).
 //
-// One T-state per `ce` (3.579545 MHz on the console), at least 2 clocks
-// apart: a read takes block RAM's registered output, a clock after the
-// address came. A write lands at the clock that ends its strobe T-state.
+// Clocks: `ce_m` is the console's master clock (10.738635 MHz), its ticks at
+// least 2 clocks apart. The VDP takes a dot every 2 master ticks and the CPU a
+// T-state every 3 (3.579545 MHz), as on the console; the CPU's T-state comes a
+// clock after its master tick, so its port accesses never land on a dot's
+// clock. A read takes block RAM's registered output, a clock after the address
+// came. A write lands at the clock that ends its strobe T-state.
 //
 // Memory map, as MesenCE has it on the Master System II:
 //   $0000-$BFFF  the cartridge, while port $3E enables its slot
@@ -28,20 +31,26 @@
 // to it, and a write of 1 to port $FC (its "suspend emulation" command) sets
 // `sdsc_stop`.
 //
-// Not here yet (S3 and S5 of the Master System's roadmap): the VDP and the
-// PSG. Until then their ports read $FF and take writes without effect, /INT
-// stays high, and a frame is a count of T-states (`frame_end`: 262 lines of
-// 228, NTSC's), with Pause sampled once a frame at the start of its last
-// line, where MesenCE's VDP samples it.
+// The VDP (sms_vdp) drives /INT, ends frames and samples Pause where MesenCE's
+// does (as the V counter becomes 261), and a rising TH latches its H counter.
+// Not here yet (S5 of the Master System's roadmap): the PSG, whose port takes
+// writes without effect.
 //
 // After a reset the system zeroes work RAM (`clearing`: hold `ce` low until
 // it ends) and puts $AB at $C000, as MesenCE starts without a BIOS: the value
 // a BIOS leaves of port $3E there, which programs read back.
-module sms (
+module sms #(
+    // Where the CPU's T-states and the VDP's dots fall among the master clock's ticks, and the
+    // VDP's start: set against MesenCE's (README)
+    parameter int CPU_PHASE   = 0,  // 0-2: the master tick of the 3 a T-state takes
+    parameter int DOT_PHASE   = 0,  // 0-1: the master tick of the 2 a dot takes
+    parameter int START_CYCLE = 3,
+    parameter int START_LINE  = 0
+) (
     input  logic        clk,
     input  logic        rst,
-    input  logic        ce,          // one T-state
-    output logic        clearing,    // zeroing work RAM after a reset: hold ce low until it ends
+    input  logic        ce_m,        // a master clock tick
+    output logic        clearing,    // zeroing work RAM and video RAM after a reset: hold ce_m low until it ends
 
     output logic [15:0] cart_addr,
     output logic        cart_en,     // port $3E enables the cartridge's slot
@@ -58,23 +67,42 @@ module sms (
     output logic        sdsc_valid,
     output logic        sdsc_stop,   // a write of 1 to port $FC
 
-    output logic        frame_end,   // a frame ends (until the VDP: every 59,736 T-states)
+    output logic        frame_end,   // a frame ends: the VDP's line after the picture starts
+    output logic        pix_we,      // a pixel of the picture (sms_vdp)
+    output logic [7:0]  pix_x,
+    output logic [7:0]  pix_y,
+    output logic [5:0]  pix_color,
+    output logic [8:0]  lines,       // the picture's lines: 192, 224 or 240
+    output logic        ce,          // a CPU T-state (for the system's counts)
     output logic [15:0] cpu_pc,
     output logic        cpu_boundary,
     output logic        cpu_halt
 );
+    // ---- Clocks ----
+    logic [2:0] m6;  // the master tick, mod 6
+    logic       ce_dot;
+    always_ff @(posedge clk)
+        if (rst) begin
+            m6 <= '0;
+            ce <= 1'b0;
+        end else begin
+            ce <= ce_m && (m6 == 3'(CPU_PHASE) || m6 == 3'(CPU_PHASE + 3));
+            if (ce_m) m6 <= m6 == 3'd5 ? 3'd0 : m6 + 3'd1;
+        end
+    assign ce_dot = ce_m && m6[0] == 1'(DOT_PHASE);
+
     // ---- The CPU ----
     logic [15:0] a;
     logic [7:0]  dout, din;
     logic        m1, mreq, iorq, rd, wr, rfsh;
-    logic        nmi;
+    logic        nmi, irq, vdp_irq;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0] st_rdata;
     /* verilator lint_on UNUSEDSIGNAL */
     cpu_z80 #(.SAVE_STATE(1'b0)) u_cpu (
         .clk, .rst, .ce,
         .addr(a), .dout, .din, .m1, .mreq, .iorq, .rd, .wr, .rfsh, .halt(cpu_halt),
-        .wait_req(1'b0), .irq(1'b0), .nmi,
+        .wait_req(1'b0), .irq, .nmi,
         .dbg_pc(cpu_pc), .dbg_boundary(cpu_boundary),
         .st_addr(4'd0), .st_rdata, .st_we(1'b0), .st_wdata(32'd0));
 
@@ -86,6 +114,7 @@ module sms (
     // ---- Port $3E (memory control) and port $3F (I/O control) ----
     logic [2:0] mem_ctl;  // port $3E's bits 6, 4 and 2: the cartridge's slot off, work RAM off, I/O off
     logic [7:0] io_ctl;   // bits 3-0 TH-B, TR-B, TH-A, TR-A are inputs; bits 7-4 their levels as outputs
+    wire io_ctl_wr = ce && io_wr && pg == 2'b00 && a[0];
     always_ff @(posedge clk)
         if (rst) begin
             mem_ctl <= 3'b000;  // $AB, as a BIOS leaves it for a cartridge
@@ -102,23 +131,25 @@ module sms (
     logic [7:0]  wram [0:8191];
     logic [7:0]  wram_q;
     logic [12:0] clr_addr;
+    logic        clr_ram, clr_vram;
     logic        hi;     // the address is in $C000-$FFFF
     logic        hi_wram;  // ...and reads work RAM
     assign hi      = a[15:14] == 2'b11;
     assign hi_wram = wram_on || (cart_en && !cart_hi);
-    wire   wram_we = clearing || (ce && mem_wr && hi && hi_wram);
+    wire   wram_we = clr_ram || (ce && mem_wr && hi && hi_wram);
     always_ff @(posedge clk) begin
-        if (wram_we) wram[clearing ? clr_addr : a[12:0]] <= clearing ? (clr_addr == '0 ? 8'hAB : 8'h00) : dout;
+        if (wram_we) wram[clr_ram ? clr_addr : a[12:0]] <= clr_ram ? (clr_addr == '0 ? 8'hAB : 8'h00) : dout;
         wram_q <= wram[a[12:0]];
     end
     always_ff @(posedge clk)
         if (rst) begin
-            clearing <= 1'b1;
+            clr_ram  <= 1'b1;
             clr_addr <= '0;
-        end else if (clearing) begin
+        end else if (clr_ram) begin
             clr_addr <= clr_addr + 13'd1;
-            if (clr_addr == 13'h1FFF) clearing <= 1'b0;
+            if (clr_addr == 13'h1FFF) clr_ram <= 1'b0;
         end
+    assign clearing = clr_ram || clr_vram;
 
     // ---- The cartridge ----
     assign cart_addr  = a;
@@ -137,6 +168,30 @@ module sms (
     wire        th_b = io_ctl[3] ? 1'b1  : io_ctl[7];
     wire  [7:0] port_dc = {p2[1:0], tr_a, p1[4:0]};
     wire  [7:0] port_dd = {th_b, th_a, 2'b11, tr_b, p2[4:2]};
+    // TH as a port $3F write leaves it: a rise latches the VDP's H counter.
+    wire        th_a_new = dout[1] ? 1'b1 : dout[5];
+    wire        th_b_new = dout[3] ? 1'b1 : dout[7];
+    wire        th_rise  = io_ctl_wr && ((!th_a && th_a_new) || (!th_b && th_b_new));
+
+    // ---- The VDP ----
+    wire        vdp_port = iorq && !m1 && (pg == 2'b01 || pg == 2'b10);
+    logic [7:0] vdp_rdata;
+    logic       pause_tick;
+    sms_vdp #(.START_CYCLE(START_CYCLE), .START_LINE(START_LINE)) u_vdp (
+        .clk, .rst, .ce_dot, .clearing(clr_vram),
+        .port_cnt(pg == 2'b01), .port_a0(a[0]),
+        .port_rd(ce && vdp_port && rd), .port_wr(ce && io_wr && pg == 2'b10),
+        .port_wdata(dout), .port_rdata(vdp_rdata), .th_rise,
+        .irq(vdp_irq), .pause_tick, .frame_end,
+        .pix_we, .pix_x, .pix_y, .pix_color, .lines);
+
+    // The CPU samples /INT in an instruction's last T-state, a T-state after
+    // the point where it reads and writes ports (the end of T3). MesenCE
+    // takes both at a cycle's end, so the VDP's interrupt reaches the CPU a
+    // T-state late, keeping it as far from the port accesses as there.
+    always_ff @(posedge clk)
+        if (rst) irq <= 1'b0;
+        else if (ce) irq <= vdp_irq;
 
     // ---- The data bus ----
     always_comb begin
@@ -145,6 +200,7 @@ module sms (
             din = 8'hFF;
         else if (iorq) begin
             if (pg == 2'b11 && io_on) din = a[0] ? port_dd : port_dc;
+            else if (pg == 2'b01 || pg == 2'b10) din = vdp_rdata;
         end else if (hi) begin
             if (hi_wram) din = wram_q;
             else if (cart_en) din = cart_rdata;
@@ -157,22 +213,10 @@ module sms (
     assign sdsc_data  = dout;
     assign sdsc_stop  = ce && io_wr && a[7:0] == 8'hFC && dout == 8'h01;
 
-    // ---- Frames, until the VDP: 262 lines of 228 T-states; Pause sampled as line 261 starts ----
-    logic [7:0] lt;    // the T-state in the line
-    logic [8:0] line;
+    // ---- Pause: the NMI's level, sampled once a frame where MesenCE samples it ----
     always_ff @(posedge clk)
-        if (rst) begin
-            lt   <= '0;
-            line <= '0;
-            nmi  <= 1'b0;
-        end else if (ce) begin
-            lt <= lt == 8'd227 ? 8'd0 : lt + 8'd1;
-            if (lt == 8'd227) begin
-                line <= line == 9'd261 ? 9'd0 : line + 9'd1;
-                if (line == 9'd260) nmi <= keys[6];
-            end
-        end
-    assign frame_end = ce && lt == 8'd227 && line == 9'd261;
+        if (rst) nmi <= 1'b0;
+        else if (pause_tick) nmi <= keys[6];
 
-    wire unused = &{1'b0, rfsh, rd, a[5:1]};
+    wire unused = &{1'b0, rfsh, a[5:1]};
 endmodule

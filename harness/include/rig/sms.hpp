@@ -30,6 +30,8 @@ enum Reg : uint32_t {
     kStatus = 0x0C,      // read-only, see Status
     kStopFrame = 0x10,   // 4 bytes: stop once this many frames have ended since reset; 0 never
     kFrames = 0x14,      // 4 bytes, read-only: frames ended since reset
+    kFrameCrc = 0x18,    // 4 bytes, read-only: the last frame's CRC-32 (sms_frames.py's pixel format)
+    kFrameLines = 0x1C,  // 2 bytes, read-only: the last frame's active lines
     kSdscCount = 0x20,   // 4 bytes, read-only: bytes written to the SDSC console since reset
     kKeys = 0x24,        // controller 1, 1 pressed: Pause, 2, 1, right, left, down, up (bit 6 to 0)
     kKeys2 = 0x25,       // controller 2: 2, 1, right, left, down, up
@@ -58,6 +60,10 @@ public:
 
     uint8_t status();
     uint32_t frames();
+    uint32_t frame_crc();
+    int frame_lines();
+    // Runs on to `frames` frames ended and waits there (the system stays stopped at the limit).
+    void run_to_frame(uint32_t frames);
     uint32_t cycles();
     uint16_t pc();
     uint32_t sdsc_count();
@@ -84,6 +90,8 @@ struct Golden {
     std::string check;    // zex (ZEXDOC's and ZEXALL's text) or frame
     std::string result;   // pass, fail or (a frame check) -
     std::string path;     // under the test-ROM directory, %20 as a space
+    // The input script: the keys (kKeys's bits) held from each frame ended on.
+    std::vector<std::pair<uint32_t, uint8_t>> input;
 };
 constexpr uint32_t kMargin = 30;  // sms_frames.py's frames from a result to its golden frame
 std::vector<Golden> load_golden(const std::string& file);
@@ -109,5 +117,10 @@ struct ZexText {
 // text's.
 TestResult zex_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom, uint32_t frames = 0,
                     std::optional<uint32_t> build_id = std::nullopt);
+
+// A frame check (a check "frame" line): the ROM from power-up with its input script, to the golden
+// frame, whose CRC-32 and active lines must be MesenCE's (the result's CRC32 is the frame's).
+TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom,
+                      std::optional<uint32_t> build_id = std::nullopt);
 
 } // namespace rig::sms
