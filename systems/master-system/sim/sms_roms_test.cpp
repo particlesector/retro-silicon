@@ -183,8 +183,6 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace) {
         clock();
         r.cram += static_cast<char>(m->sh_q);
     }
-    if (std::getenv("RS_SMS_TRACE"))
-        std::fprintf(stderr, "cartridge RAM: %zu bytes to the first 0\n", r.cram.find('\0'));
     return r;
 }
 
