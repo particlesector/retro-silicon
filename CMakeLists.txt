@@ -34,6 +34,7 @@ add_subdirectory(components/common/save-state)
 add_subdirectory(components/common/uart)
 add_subdirectory(components/cpu/6502)
 add_subdirectory(components/cpu/sm83)
+add_subdirectory(components/cpu/z80)
 add_subdirectory(components/debug/test-shell)
 add_subdirectory(components/debug/trace)
 add_subdirectory(components/debug/video-probe)
@@ -73,7 +74,9 @@ if(RS_FUSESOC)
                          retro-silicon:system:${system})
     endforeach()
     # Components no system uses yet.
-    add_test(NAME "fusesoc lint cpu-6502"
-             COMMAND ${RS_FUSESOC} --cores-root ${PROJECT_SOURCE_DIR} run
-                     --build-root ${CMAKE_CURRENT_BINARY_DIR}/fusesoc --target lint retro-silicon:cpu:6502)
+    foreach(cpu 6502 z80)
+        add_test(NAME "fusesoc lint cpu-${cpu}"
+                 COMMAND ${RS_FUSESOC} --cores-root ${PROJECT_SOURCE_DIR} run
+                         --build-root ${CMAKE_CURRENT_BINARY_DIR}/fusesoc --target lint retro-silicon:cpu:${cpu})
+    endforeach()
 endif()
