@@ -110,6 +110,12 @@ rs_verilate(rs_sim_link COMPONENT sms_sys PREFIX Vsms_sim PARAMS CLKS_PER_BIT=18
 # the cartridge's ROM in its SDRAM (sms_sdram).
 rs_verilate(rs_sim_link COMPONENT sms_sdram PREFIX Vsms_hdmi_sim
             PARAMS CLKS_PER_BIT=31 IDLE_CLKS=464063 M_NUM=4 M_DEN=17 VIDEO=1 FREQ_MHZ=47 BUILD_ID=${sms_id})
+# ...and as the Tang Console 138K runs it (boards/tang-console-138k/rtl/sms_top.sv): the system clock
+# half the pixel clock, master ticks at 5/17 (the 20K's ratio to the pixel clock), the ROM in its
+# SDRAM module (two 16M x 16 chips on one bus).
+rs_verilate(rs_sim_link COMPONENT sms_sdram PREFIX Vsms_console_sim
+            PARAMS CLKS_PER_BIT=25 IDLE_CLKS=371875 M_NUM=5 M_DEN=17 VIDEO=1 FREQ_MHZ=38
+                   DQ_W=16 ROW_W=13 COL_W=9 RANKS=2 REFRESH_NS=7000 BUILD_ID=${sms_id})
 target_include_directories(rs_sim_link PRIVATE ${PROJECT_SOURCE_DIR}/components/memory/sdram/sim
                                                ${PROJECT_SOURCE_DIR}/components/memory/axi-bridge/sim)
 # The build IDs the models and bitstreams report, for runners to check.

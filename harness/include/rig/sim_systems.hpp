@@ -103,6 +103,11 @@ std::unique_ptr<SimLink> make_sms_sim();
 // SDRAM (sms_sdram, with the SDRAM model), and its HDMI on a 74.25 MHz pixel clock, keeping pace with
 // it when asked; on_symbol as make_nes_hdmi_sim()'s. Reports RS_SMS_BUILD_ID.
 std::unique_ptr<SimLink> make_sms_hdmi_sim(std::function<void(uint32_t)> on_symbol = {});
+// ...and as the Tang Console 138K runs it (boards/tang-console-138k/rtl/sms_top.sv): 37.1875 MHz for
+// the system (25 clocks a bit, master ticks at 5/17, the 20K's ratio to the pixel clock), the ROM in
+// its SDRAM module (two 16M x 16 chips, RANKS=2), HDMI on a 74.375 MHz pixel clock, twice the
+// system's. Reports RS_SMS_BUILD_ID.
+std::unique_ptr<SimLink> make_sms_console_sim(std::function<void(uint32_t)> on_symbol = {});
 // The Game Boy as the PYNQ-Z2 builds it, without the display: gb_axi, its cartridge's ROM behind
 // the read cache and the AXI bridge, on the AXI memory model (as make_nes_axi_sim()), the system at
 // 37.125 MHz. Reports RS_GB_AXI_BUILD_ID.

@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-// systems/master-system as the Tang Nano 20K runs it (make_sms_hdmi_sim): its cartridge's ROM in the
-// SDRAM, and its HDMI output (sms_video). A receiver decodes every pixel clock as a sink does: each
+// systems/master-system as the Tang Nano 20K runs it (make_sms_hdmi_sim) and as the Tang Console 138K
+// does (make_sms_console_sim): its cartridge's ROM in the SDRAM, and its HDMI output (sms_video). A receiver decodes every pixel clock as a sink does: each
 // display frame must have 720p's timing, and the frame that shows a ROM's checked frame must show
 // its display window three times its size, the picture's lines in the middle with MesenCE's CRC,
 // the border colour above and below, black around it, with the video CRC of
-// harness/golden/sms_hdmi_crc32.txt. ZEXDOC's first tests and a frame check run with the ROM in the
-// SDRAM. Skipped when the ROMs aren't fetched.
+// harness/golden/sms_hdmi_crc32.txt, the same on both boards. ZEXDOC's first tests run with the ROM in
+// the SDRAM. Skipped when the ROMs aren't fetched.
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
+#include <memory>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -159,14 +161,14 @@ bool border_plain(const Receiver::Result& f, int lines) {
     return true;
 }
 
-} // namespace
+using Maker = std::function<std::unique_ptr<rig::SimLink>(std::function<void(uint32_t)>)>;
 
-TEST_CASE("Master System HDMI: a receiver sees VDPTest's first page at 720p, 3 times its size, in its border") {
+void receiver_check(const Maker& make) {
     auto r = rom("vdptest-data");
     if (!r) SKIP("vdptest-data isn't fetched");
     const auto golden = rig::sms::load_hdmi_golden(RS_SMS_HDMI_GOLDEN);
     Receiver rx;
-    auto link = rig::make_sms_hdmi_sim([&rx](uint32_t s) { rx(s); });
+    auto link = make([&rx](uint32_t s) { rx(s); });
     auto res = rig::sms::hdmi_test(*link, r->g, r->rom, RS_SMS_BUILD_ID);
     INFO(res.detail << " / " << res.notes);
     REQUIRE(res.passed);
@@ -190,10 +192,10 @@ TEST_CASE("Master System HDMI: a receiver sees VDPTest's first page at 720p, 3 t
     CHECK(res.crc32 == golden.at("vdptest-data"));
 }
 
-TEST_CASE("Master System on the Tang Nano 20K: ZEXDOC's first tests with the ROM in the SDRAM") {
+void zexdoc_check(const Maker& make) {
     auto r = rom("zexdoc");
     if (!r) SKIP("zexdoc isn't fetched");
-    auto link = rig::make_sms_hdmi_sim();
+    auto link = make({});
     auto res = rig::sms::zex_test(*link, r->g, r->rom, 100, RS_SMS_BUILD_ID);
     INFO(res.detail << " (" << res.notes << ")");
     CHECK(res.passed);
@@ -206,15 +208,16 @@ TEST_CASE("Master System on the Tang Nano 20K: ZEXDOC's first tests with the ROM
     CHECK(waits < cycles / 20);
 }
 
-TEST_CASE("Master System HDMI: a frame takes at most 98.6% of a display frame") {
+void pace_check(const Maker& make) {
     // Keeping pace, each frame has to be ready within a display frame, or it waits for the next and
     // the display shows the last one twice. At the console's rate a frame of 179,208 master ticks
     // takes 100.1% of a 60 Hz display frame, so the master clock runs 1.7% fast. Measured with
-    // pacing off, the ROM's fetches' waits included.
+    // pacing off, the ROM's fetches' waits included. Both boards' master clocks are the same fraction
+    // of their pixel clocks.
     auto r = rom("suite-menu");
     if (!r) SKIP("suite-menu isn't fetched");
     uint64_t pix = 0;
-    auto link = rig::make_sms_hdmi_sim([&pix](uint32_t) { pix++; });
+    auto link = make([&pix](uint32_t) { pix++; });
     rig::shell::Client client(*link);
     rig::sms::Console sms(client);
     sms.hold_reset();
@@ -228,8 +231,28 @@ TEST_CASE("Master System HDMI: a frame takes at most 98.6% of a display frame") 
     while (sms.frames() < f0 + 4) {
     }
     const uint32_t frames = sms.frames() - f0;
-    const double shown = static_cast<double>(pix - p0) / (1650.0 * 750.0);
+    const double shown = static_cast<double>(pix - p0) / (1650.0 * 750.0);  // pixel clocks: symbols
     INFO(frames << " frames in " << shown << " display frames");
     CHECK(shown <= 0.986 * frames + 0.03);  // + the last frame's part, read late
     CHECK(shown >= 0.98 * frames);
+}
+
+const Maker nano20k = [](std::function<void(uint32_t)> f) { return rig::make_sms_hdmi_sim(std::move(f)); };
+const Maker console138k = [](std::function<void(uint32_t)> f) { return rig::make_sms_console_sim(std::move(f)); };
+
+} // namespace
+
+TEST_CASE("Master System HDMI: a receiver sees VDPTest's first page at 720p, 3 times its size, in its border") {
+    SECTION("Tang Nano 20K") { receiver_check(nano20k); }
+    SECTION("Tang Console 138K") { receiver_check(console138k); }
+}
+
+TEST_CASE("Master System on the boards: ZEXDOC's first tests with the ROM in the SDRAM") {
+    SECTION("Tang Nano 20K, its chip") { zexdoc_check(nano20k); }
+    SECTION("Tang Console 138K, its module") { zexdoc_check(console138k); }
+}
+
+TEST_CASE("Master System HDMI: a frame takes at most 98.6% of a display frame") {
+    SECTION("Tang Nano 20K") { pace_check(nano20k); }
+    SECTION("Tang Console 138K") { pace_check(console138k); }
 }
