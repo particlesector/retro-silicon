@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Master System's and the Game Gear's test ROMs and the Z80's per-instruction
+# tests. fetch.py downloads or builds them into a cache and checks them against
+# these SHA-256 sums; they're never committed here.
+#
+# model: the console the ROM runs on, sms (an export Master System II: its
+# 315-5246 VDP, NTSC, no FM sound, no BIOS) or gg (the Game Gear). A ROM
+# starts as a BIOS leaves the console when it hands over, with RAM zeroed.
+# needs: the parts of the console the ROM exercises.
+# check = "zex": ZEXDOC's and ZEXALL's text in cartridge RAM (from $8000, ASCII,
+# ending at a 0), which they write as they print it: a pass ends with "Tests
+# complete" and has no " expected " (a test's CRC differing).
+# check = "frame": no result of its own; the core's frame `frames` must match
+# MesenCE's (tools/mesen/sms_frames.py).
+# frames: for a check with a result, the frame it finishes on in MesenCE
+# (frames ended since power-up); allow at least twice that. For a frame check,
+# the frame compared.
+# input: an input script, "frame:keys, ...": the buttons held from that frame
+# on (frames ended since power-up), controller 1, as the system's `keys` byte:
+# bit 0 Up, 1 Down, 2 Left, 3 Right, 4 button 1, 5 button 2, 6 Pause (the
+# Game Gear's Start); 16 is button 1, 2 is Down, 0 none.
+# mesen: where MesenCE's frame differs from Gearsystem's and nothing settles
+# which is the hardware's yet: what differs.
+# override = { mesen, crc, result, why }: where MesenCE is shown wrong (the
+# ROM's own text says what the hardware gives, and Gearsystem gives it), the
+# CRC and result the golden list takes instead, applied only while MesenCE
+# still gives the CRC `mesen` names.
+
+[sources.zexall-sms]
+# Frank Cringle's Z80 instruction exerciser (GPL-2.0), as Maxim ports it to the
+# Master System, v0.21: zexdoc.sms masks the flags' undocumented bits 3 and 5,
+# zexall.sms doesn't. Each prints to the VDP, the SDSC debug console (ports
+# $FC/$FD) and cartridge RAM at once.
+archive = "https://github.com/maxim-zhao/zexall-sms/releases/download/v0.21/ZEXALL-SMS-0.21.zip"
+sha256 = "704e39402516fba832b923395c7579b617896e1f00d2f036696342ab4b5fde7c"
+
+[sources.flubba-vdp]
+# FluBBa's SMS VDP Test (no licence stated: fetched and built here, never
+# copied), assembled with WLA DX (wla-z80 and wlalink on PATH).
+git = "https://github.com/FluBBaOfWard/SmsVdpTest"
+commit = "490c00b38c83012dee5a7a582097f080c210a3e7"
+build = ["sh", "-c", "wla-z80 -o object.o testmain.asm && printf '[objects]\\nobject.o\\n' > linkfile && wlalink -d -r linkfile VDPTest.sms"]
+
+[sources.sverx-suite]
+# sverx's SMS Test Suite v0.38 (no licence stated: fetched, never copied).
+url = "https://github.com/sverx/SMSTestSuite/releases/download/v0.38/"
+
+[sources.z80]
+# SingleStepTests' Z80 tests (MIT): 1,000 cases for each opcode, prefixes
+# included, each its registers and memory before and after, its ports, and its
+# bus in every cycle.
+git = "https://github.com/SingleStepTests/z80"
+commit = "ebe1875d48f374bcfd4b505d8eb8ee751568b5f7"
+
+[[tree]]
+id = "z80"
+source = "z80"
+path = "v1"
+sha256 = "69a9539d90c267227d261635d35cc59b5cf0ed5f2d8b508fd3dba951f07aaef6"
+
+[[rom]]
+id = "zexdoc"
+source = "zexall-sms"
+path = "zexdoc.sms"
+sha256 = "ec8bcc754fc177ec5ab57adba13c69c1ed45c7b1bce0efa07a9e014a695e339f"
+model = "sms"
+needs = "cpu, cart ram"
+covers = "Every Z80 instruction group's results and documented flags, by CRC over many operand values"
+check = "zex"
+frames = 267420
+
+[[rom]]
+id = "zexall"
+source = "zexall-sms"
+path = "zexall.sms"
+sha256 = "f7272c50a45d1881492a95276161581fd26f82c94a801b00da8232071df4a28e"
+model = "sms"
+needs = "cpu, cart ram"
+covers = "As zexdoc, with the flags' undocumented bits 3 and 5"
+check = "zex"
+frames = 316800
+
+# FluBBa's test: its menu, then six pages of results, each waiting for a
+# button. One input script steps through them; each entry compares one page.
+[[rom]]
+id = "vdptest-data"
+source = "flubba-vdp"
+path = "VDPTest.sms"
+sha256 = "715e9b3abe6dba8f32b68aceb3ab4a656973fda6ef77e0ddd7ca66ccecb70e20"
+model = "sms"
+needs = "vdp"
+covers = "The VDP's data and control ports: the read buffer, the address latch, codes 0 to 3, address wrapping, VRAM and CRAM sharing the address"
+check = "frame"
+frames = 259
+input = "222:16, 227:0, 260:16, 265:0, 388:16, 393:0, 447:16, 452:0, 485:16, 490:0, 523:16, 528:0, 561:16, 566:0"
+
+[[rom]]
+id = "vdptest-misc"
+source = "flubba-vdp"
+path = "VDPTest.sms"
+sha256 = "715e9b3abe6dba8f32b68aceb3ab4a656973fda6ef77e0ddd7ca66ccecb70e20"
+model = "sms"
+needs = "vdp, io"
+covers = "The V and H counters and TH's latch, register and port mirrors, the frame and line interrupts' timing, the VINT flag"
+check = "frame"
+frames = 387
+input = "222:16, 227:0, 260:16, 265:0, 388:16, 393:0, 447:16, 452:0, 485:16, 490:0, 523:16, 528:0, 561:16, 566:0"
+
+[[rom]]
+id = "vdptest-sprites"
+source = "flubba-vdp"
+path = "VDPTest.sms"
+sha256 = "715e9b3abe6dba8f32b68aceb3ab4a656973fda6ef77e0ddd7ca66ccecb70e20"
+model = "sms"
+needs = "vdp"
+covers = "Sprite collision and overflow: when they're set, kept and cleared, on which line and at which H count"
+check = "frame"
+frames = 446
+input = "222:16, 227:0, 260:16, 265:0, 388:16, 393:0, 447:16, 452:0, 485:16, 490:0, 523:16, 528:0, 561:16, 566:0"
+override = { mesen = "0x31f0b1e3", crc = "0x45a8f160", result = "-", why = "MesenCE shows \"Offscreen Y; col: Error.\"; the hardware gives Ok., as Gearsystem does; the two frames differ only in that word" }
+
+[[rom]]
+id = "vdptest-xscroll"
+source = "flubba-vdp"
+path = "VDPTest.sms"
+sha256 = "715e9b3abe6dba8f32b68aceb3ab4a656973fda6ef77e0ddd7ca66ccecb70e20"
+model = "sms"
+needs = "vdp, line interrupt"
+covers = "When the horizontal scroll is latched for a line (the grey column is straight)"
+check = "frame"
+frames = 484
+input = "222:16, 227:0, 260:16, 265:0, 388:16, 393:0, 447:16, 452:0, 485:16, 490:0, 523:16, 528:0, 561:16, 566:0"
+
+[[rom]]
+id = "vdptest-cycles"
+source = "flubba-vdp"
+path = "VDPTest.sms"
+sha256 = "715e9b3abe6dba8f32b68aceb3ab4a656973fda6ef77e0ddd7ca66ccecb70e20"
+model = "sms"
+needs = "cpu, vdp, line interrupt"
+covers = "Opcodes' cycle counts, measured against the line interrupt"
+check = "frame"
+frames = 522
+input = "222:16, 227:0, 260:16, 265:0, 388:16, 393:0, 447:16, 452:0, 485:16, 490:0, 523:16, 528:0, 561:16, 566:0"
+
+[[rom]]
+id = "vdptest-hcounter"
+source = "flubba-vdp"
+path = "VDPTest.sms"
+sha256 = "715e9b3abe6dba8f32b68aceb3ab4a656973fda6ef77e0ddd7ca66ccecb70e20"
+model = "sms"
+needs = "vdp, io"
+covers = "The H counter's values across a line, latched through TH"
+check = "frame"
+frames = 560
+mesen = "Gearsystem's table starts an entry earlier (26 26 27, MesenCE's 27 28 29), both passing the misc page's HCounter correct; nothing here settles which the hardware gives (S3)"
+input = "222:16, 227:0, 260:16, 265:0, 388:16, 393:0, 447:16, 452:0, 485:16, 490:0, 523:16, 528:0, 561:16, 566:0"
+
+[[rom]]
+id = "suite-menu"
+source = "sverx-suite"
+path = "SMSTestSuite.sms"
+sha256 = "edbe62071e94cbd10faa51f9035159f36b1b2fae8e3e4bec2a0f20848d877ebb"
+model = "sms"
+needs = "vdp"
+covers = "Its menu, with the console it detects: Master System II, export, 60 Hz"
+check = "frame"
+frames = 300
+
+[[rom]]
+id = "suite-sysinfo"
+source = "sverx-suite"
+path = "SMSTestSuite.sms"
+sha256 = "edbe62071e94cbd10faa51f9035159f36b1b2fae8e3e4bec2a0f20848d877ebb"
+model = "sms"
+needs = "vdp, io, memory control"
+covers = "System Info: not Japanese, VDP 315-5246, 60 Hz, an NMOS Z80, and what the BIOS's address range reads with no BIOS"
+check = "frame"
+frames = 460
+input = "300:2, 305:0, 320:2, 325:0, 340:2, 345:0, 360:16, 365:0"
