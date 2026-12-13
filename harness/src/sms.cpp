@@ -118,6 +118,38 @@ std::vector<uint8_t> Console::sdsc(uint32_t from) {
 
 std::vector<uint8_t> Console::cart_ram() { return c_.read(kCartRam, kCartRamSize); }
 
+void Console::pace(bool on) { put32(kVideo, on ? 1 : 0, 1); }
+
+void Console::arm_video_crc(uint32_t index) {
+    put32(kVcapFrame, index);
+    put32(kVideo, 3, 1);  // pacing on, and take the CRC
+}
+
+Video Console::video() {
+    Video v;
+    v.valid = status() & kVideoCrcValid;
+    v.whole = c_.peek(kRegs + kVideoWhole, 1)[0] & 1;
+    v.crc = get32(kVideoCrc);
+    auto n = c_.peek(kRegs + kVideoShown, 6);
+    v.shown = static_cast<uint16_t>(n[0] | n[1] << 8);
+    v.late = static_cast<uint16_t>(n[2] | n[3] << 8);
+    v.overrun = static_cast<uint16_t>(n[4] | n[5] << 8);
+    return v;
+}
+
+uint32_t Console::waits() { return get32(kWaits); }
+
+void Console::wait_stopped() {
+    // Keeping pace, the system waits up to a display frame for its request, without counting.
+    uint32_t last = 0, still = 0;
+    while (!(status() & kStopped)) {
+        const uint32_t now = cycles();
+        still = now == last ? still + 1 : 0;
+        last = now;
+        if (still > 1000) throw RigError("the system stopped counting T-states at " + std::to_string(now));
+    }
+}
+
 std::vector<Golden> load_golden(const std::string& file) {
     std::ifstream f(file);
     if (!f) throw RigError("can't read " + file);
@@ -344,6 +376,99 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
     } catch (const RigError& e) {
         return finish(e.what());
     }
+}
+
+TestResult hdmi_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom, std::optional<uint32_t> build_id) {
+    TestResult r;
+    r.name = g.id;
+    auto t0 = std::chrono::steady_clock::now();
+    shell::Client client(link);
+    Console sms(client);
+
+    auto finish = [&](std::string detail) {
+        r.passed = detail.empty();
+        r.detail = std::move(detail);
+        r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (!r.notes.empty()) r.notes += "; ";
+        r.notes += std::to_string(client.stats.commands) + " commands in " + std::to_string(client.stats.attempts) +
+                   " attempts";
+        return r;
+    };
+
+    try {
+        if (g.model != "sms") return finish("a ROM for the " + g.model);
+        if (g.check != "frame") return finish("not a frame check: " + g.check);
+        auto info = client.info();
+        if (info.version != shell::kVersion)
+            return finish("shell protocol version " + std::to_string(info.version) + ", expected " +
+                          std::to_string(shell::kVersion));
+        if (build_id && info.build_id != *build_id)
+            return finish("build ID " + hex(info.build_id, 8) + ", expected " + hex(*build_id, 8) +
+                          ": the wrong bitstream is loaded");
+        sms.hold_reset();
+        sms.pace(false);
+        if (auto e = sms.load(rom)) return finish(*e);
+        r.bytes = rom.size();
+        sms.set_keys(0);
+        // The input script as frame_test plays it, without pacing: stopped at a frame limit while
+        // keeping pace, the system would run on to its window's end first, and the keys would land
+        // later than in MesenCE.
+        for (auto [at, keys] : g.input) {
+            if (at >= g.frames) break;
+            if (at > 0) sms.run_to_frame(at);
+            sms.set_keys(keys);
+        }
+        Video before = sms.video();
+        sms.arm_video_crc(g.frames - 1);
+        sms.stop_frame(g.frames);
+        sms.run();
+        sms.wait_stopped();
+        // Stopped at the window's end, the display frame showing it runs on: read on for over two
+        // display frames, so a line it missed shows up.
+        Video v = sms.video();
+        for (int i = 0; i < 64 || !v.valid; i++) {
+            if (i >= 100 && !v.valid) break;
+            v = sms.video();
+        }
+        r.crc32 = v.crc;
+        const uint32_t got = sms.frames();
+        const uint32_t crc = sms.frame_crc();
+        const int lines = sms.frame_lines();
+        r.notes = "frame " + std::to_string(got) + ", " + std::to_string(lines) + " lines; shown " +
+                  std::to_string(static_cast<uint16_t>(v.shown - before.shown)) + " display frames, " +
+                  std::to_string(static_cast<uint16_t>(v.late - before.late)) + " lines late, " +
+                  std::to_string(static_cast<uint16_t>(v.overrun - before.overrun)) + " overwritten";
+        if (got != g.frames)
+            return finish("stopped at frame " + std::to_string(got) + ", not " + std::to_string(g.frames));
+        if (lines != g.lines)
+            return finish(std::to_string(lines) + " active lines, MesenCE's " + std::to_string(g.lines));
+        if (crc != g.crc) return finish("frame CRC " + hex(crc, 8) + ", MesenCE's " + hex(g.crc, 8));
+        if (!v.valid) return finish("no video CRC for frame " + std::to_string(g.frames));
+        if (!v.whole) return finish("the display frame showing frame " + std::to_string(g.frames) + " wasn't whole");
+        if (v.late != before.late)
+            return finish(std::to_string(static_cast<uint16_t>(v.late - before.late)) + " lines late");
+        if (v.overrun != before.overrun)
+            return finish(std::to_string(static_cast<uint16_t>(v.overrun - before.overrun)) + " lines overwritten");
+        return finish("");
+    } catch (const RigError& e) {
+        return finish(e.what());
+    }
+}
+
+std::map<std::string, uint32_t> load_hdmi_golden(const std::string& file) {
+    std::ifstream f(file);
+    if (!f) throw RigError("can't read " + file);
+    std::map<std::string, uint32_t> out;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream s(line);
+        std::string id, crc;
+        s >> id >> crc;
+        if (!s) throw RigError(file + ": bad line: " + line);
+        out[id] = static_cast<uint32_t>(std::stoul(crc, nullptr, 16));
+    }
+    return out;
 }
 
 } // namespace rig::sms

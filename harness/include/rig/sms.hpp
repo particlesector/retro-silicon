@@ -38,10 +38,26 @@ enum Reg : uint32_t {
     kPc = 0x2A,          // 2 bytes, read-only: the CPU's PC
     kRomRoom = 0x2C,     // read-only: the room for the cartridge's ROM, log2
     kRamRoom = 0x2D,     // read-only: and for its RAM (15)
+    kVideo = 0x34,       // with VIDEO: bit 0 keep pace with the display; write bit 1 to take the video CRC
+    kVideoWhole = 0x36,  // bit 0: the video CRC's display frame showed its window whole
+    kVcapFrame = 0x38,   // 4 bytes: the video CRC is of the display frame showing frame kVcapFrame + 1
+    kVideoCrc = 0x3C,    // 4 bytes, read-only
+    kVideoShown = 0x40,  // 2 bytes, read-only: display frames whose window started on request
+    kVideoLate = 0x42,   // 2 bytes, read-only: lines late
+    kVideoOverrun = 0x44,  // 2 bytes, read-only: lines overwritten before they were shown
     kRomLog2 = 0x50,     // the cartridge's ROM's size, log2 (14 to 22): its banks wrap there
+    kWaits = 0x54,       // 4 bytes, read-only, with ROM_EXT: clocks the CPU has waited on the ROM since reset
 };
 
-enum Status : uint8_t { kStopped = 1, kRunning = 2, kSdscStop = 4, kHalted = 8 };
+enum Status : uint8_t { kStopped = 1, kRunning = 2, kSdscStop = 4, kHalted = 8, kVideoCrcValid = 16 };
+
+// The display's counts and the video CRC asked for.
+struct Video {
+    bool valid = false;  // the CRC asked for has come
+    bool whole = false;  // ...and its display frame showed its window whole
+    uint32_t crc = 0;
+    uint16_t shown = 0, late = 0, overrun = 0;
+};
 
 // sms_sys through its test shell. Every call is an absolute register write or read.
 class Console {
@@ -71,6 +87,15 @@ public:
     std::vector<uint8_t> sdsc(uint32_t from);
     // The cartridge's RAM, read with the system held in reset or stopped at a limit.
     std::vector<uint8_t> cart_ram();
+    // With VIDEO: keeping pace with the display (a frame limit then stops the system at the end of
+    // the frame's display window, where it would wait).
+    void pace(bool on);
+    // Keeps pace and takes the video CRC of the display frame showing frame `index` + 1.
+    void arm_video_crc(uint32_t index);
+    Video video();
+    uint32_t waits();
+    // Waits until the system has stopped at a limit.
+    void wait_stopped();
 
 private:
     shell::Client& c_;
@@ -122,5 +147,16 @@ TestResult zex_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom
 // frame, whose CRC-32 and active lines must be MesenCE's (the result's CRC32 is the frame's).
 TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom,
                       std::optional<uint32_t> build_id = std::nullopt);
+
+// A frame check on HDMI: as frame_test, its input script without pacing, then keeping pace with
+// the display to the golden frame, whose display frame's video CRC it returns (the result's CRC32).
+// Passes when the frame's CRC and lines are MesenCE's, its display frame showed it whole, and no
+// line came late or was overwritten. Needs a system with a display: a board, or make_sms_hdmi_sim().
+TestResult hdmi_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom,
+                     std::optional<uint32_t> build_id = std::nullopt);
+
+// harness/golden/sms_hdmi_crc32.txt: id, and the video CRC of the display frame showing its golden
+// frame.
+std::map<std::string, uint32_t> load_hdmi_golden(const std::string& file);
 
 } // namespace rig::sms

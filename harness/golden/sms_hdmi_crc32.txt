@@ -1,0 +1,5 @@
+# The Master System on HDMI at 720p (systems/master-system's sms_video): id (a frame check of
+# sms_frames_crc32.txt, at its golden frame), and the CRC-32 of the TMDS symbols of the display frame
+# showing it, the HDMI data islands' packets as 0, from the sim of the Tang Nano 20K's build
+# (make_sms_hdmi_sim). Every board that runs it must give these.
+vdptest-data 0x95990a57

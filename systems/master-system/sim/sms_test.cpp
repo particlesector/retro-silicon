@@ -54,6 +54,14 @@ public:
     std::vector<int> frame_lines;  // the picture's lines as each frame ends, each change once
     bool stopped = false;
     long frames = 0;
+    // The display windows (sms_vdp's vid_*), each to its vid_end: its lines, whether they came in
+    // order from 0 with 256 pixels each, and pixels of the picture the window gave otherwise.
+    struct Window {
+        int lines = 0;
+        bool ordered = true;
+    };
+    std::vector<Window> windows;
+    long vid_mismatch = 0;
 
     explicit Bench(std::vector<uint8_t> image) : ctx(std::make_unique<VerilatedContext>()),
                                                  m(std::make_unique<Vsms_cart_top>(ctx.get())) {
@@ -98,11 +106,30 @@ public:
                 if (frame_lines.empty() || frame_lines.back() != m->lines) frame_lines.push_back(m->lines);
             }
             if (m->ce) tstates++;
+            if (m->vid_we) {
+                if (m->vid_x == 0) {
+                    if (m->vid_y != win.lines || px != 256) win.ordered = false;
+                    win.lines++;
+                    px = 0;
+                }
+                px++;
+            }
+            if (m->pix_we && (!m->vid_we || m->vid_x != m->pix_x || m->vid_y != m->pix_y + (240 - m->lines) / 2 ||
+                              m->vid_color != m->pix_color))
+                vid_mismatch++;
+            if (m->vid_end) {
+                if (px != 256) win.ordered = false;
+                windows.push_back(win);
+                win = Window{};
+                px = 256;
+            }
             clock();
         }
     }
 
 private:
+    Window win;
+    int px = 256;
     std::unique_ptr<VerilatedContext> ctx;
     std::unique_ptr<Vsms_cart_top> m;
     void clock() {
@@ -261,4 +288,31 @@ TEST_CASE("Master System: the VDP's 224 and 240-line modes") {
     CHECK(b.out == bytes({0xE5, 0x00, 0xD5, 0x01}));
     // The frames ended with each mode's picture, the first still 192 lines (set before the program ran).
     CHECK(b.frame_lines == std::vector<int>{224, 240, 192});
+    CHECK(b.vid_mismatch == 0);
+}
+
+TEST_CASE("Master System: the display's window, 240 lines with the picture in the middle") {
+    // sms_vdp's vid_* for a display: in each mode a window of 240 lines of 256 pixels, in order to
+    // vid_end, the picture's pixels in its middle lines (24 lines of border over a 192-line picture,
+    // 8 over 224, none over 240), the same as pix_*.
+    for (auto [r1, lines] : {std::pair{0x40, 192}, std::pair{0x50, 224}, std::pair{0x48, 240}}) {
+        INFO(lines << " lines");
+        Asm p;
+        p.vdp_reg(0, 0x36);
+        p.vdp_reg(1, r1);
+        for (int i = 0; i < 5; i++) p.after_v(0x10);
+        p.stop();
+        Bench b(p.b);
+        b.run(2000000);
+        REQUIRE(b.stopped);
+        CHECK(b.frame_lines.back() == lines);
+        // The first window starts at the picture, the VDP starting at line 0; the others are whole.
+        REQUIRE(b.windows.size() >= 3);
+        for (size_t i = 1; i < b.windows.size(); i++) {
+            INFO("window " << i);
+            CHECK(b.windows[i].lines == 240);
+            CHECK(b.windows[i].ordered);
+        }
+        CHECK(b.vid_mismatch == 0);
+    }
 }

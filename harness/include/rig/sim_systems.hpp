@@ -98,6 +98,11 @@ std::unique_ptr<SimLink> make_gb_console_sim(std::function<void(uint32_t)> on_sy
 // 105/264 of the clock (the console's 10.738635 MHz: a T-state every 3 ticks, a VDP dot every 2), with
 // 256 KB of cartridge ROM. Reports RS_SMS_BUILD_ID.
 std::unique_ptr<SimLink> make_sms_sim();
+// The Master System as the Tang Nano 20K runs it (boards/tang-nano-20k/rtl/sms_top.sv): 46.40625 MHz
+// for the system (31 clocks a bit, master ticks at 4/17, 1.7% fast), the cartridge's ROM in the
+// SDRAM (sms_sdram, with the SDRAM model), and its HDMI on a 74.25 MHz pixel clock, keeping pace with
+// it when asked; on_symbol as make_nes_hdmi_sim()'s. Reports RS_SMS_BUILD_ID.
+std::unique_ptr<SimLink> make_sms_hdmi_sim(std::function<void(uint32_t)> on_symbol = {});
 // The Game Boy as the PYNQ-Z2 builds it, without the display: gb_axi, its cartridge's ROM behind
 // the read cache and the AXI bridge, on the AXI memory model (as make_nes_axi_sim()), the system at
 // 37.125 MHz. Reports RS_GB_AXI_BUILD_ID.

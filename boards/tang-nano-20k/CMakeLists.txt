@@ -10,6 +10,8 @@ rs_component(a2600_top RTL rtl/a2600_top.sv DEPENDS a2600_sdram tmds_phy
              LINT ${PROJECT_SOURCE_DIR}/boards/gowin/lint/gowin_prims.sv)
 rs_component(gb_top RTL rtl/gb_top.sv DEPENDS gb_sdram tmds_phy
              LINT ${PROJECT_SOURCE_DIR}/boards/gowin/lint/gowin_prims.sv)
+rs_component(sms_top RTL rtl/sms_top.sv DEPENDS sms_sdram tmds_phy
+             LINT ${PROJECT_SOURCE_DIR}/boards/gowin/lint/gowin_prims.sv)
 
 if(NOT RS_BITSTREAMS)
     return()
@@ -57,3 +59,8 @@ rs_board_bitstream(a2600 BUILD ${build} COMPONENT a2600_top CST nes.cst PARAMS B
 get_property(gb_id GLOBAL PROPERTY RS_GB_BUILD_ID)
 rs_board_bitstream(gb BUILD ${build} COMPONENT gb_top CST nes.cst PARAMS BUILD_ID=${gb_id}
                    CLOCKS sclk=46.40625 pclk=74.25 fclk=371.25 SEED 3)
+# The Master System under the test shell, with HDMI (rtl/sms_top.sv): the NES's clocks, master ticks
+# at 4/17 of the system's (1.7% fast of the console's, to keep pace with the display).
+get_property(sms_id GLOBAL PROPERTY RS_SMS_BUILD_ID)
+rs_board_bitstream(sms BUILD ${build} COMPONENT sms_top CST nes.cst PARAMS BUILD_ID=${sms_id}
+                   CLOCKS sclk=46.40625 pclk=74.25 fclk=371.25 SEED 1)

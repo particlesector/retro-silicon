@@ -103,9 +103,13 @@ rs_verilate(rs_sim_link COMPONENT gb_sdram PREFIX Vgb_console_sim
 # in DDR3 behind the read cache and the AXI bridge (gb_axi), on the AXI memory model.
 rs_verilate(rs_sim_link COMPONENT gb_axi PREFIX Vgb_axi_sim
             PARAMS CLKS_PER_BIT=25 IDLE_CLKS=371250 T_NUM=35 T_DEN=304 BUILD_ID=${gb_axi_id})
-# The Master System at 27 MHz, 18 clocks a bit, T-states at 35/264 of the clock (the console's
-# 3.579545 MHz), with 256 KB of cartridge ROM in block RAM.
+# The Master System at 27 MHz, 18 clocks a bit, its master clock at 105/264 of the clock (the
+# console's 10.738635 MHz), with 256 KB of cartridge ROM in block RAM.
 rs_verilate(rs_sim_link COMPONENT sms_sys PREFIX Vsms_sim PARAMS CLKS_PER_BIT=18 BUILD_ID=${sms_id})
+# ...and as the Tang Nano 20K runs it, with HDMI (boards/tang-nano-20k/rtl/sms_top.sv's parameters):
+# the cartridge's ROM in its SDRAM (sms_sdram).
+rs_verilate(rs_sim_link COMPONENT sms_sdram PREFIX Vsms_hdmi_sim
+            PARAMS CLKS_PER_BIT=31 IDLE_CLKS=464063 M_NUM=4 M_DEN=17 VIDEO=1 FREQ_MHZ=47 BUILD_ID=${sms_id})
 target_include_directories(rs_sim_link PRIVATE ${PROJECT_SOURCE_DIR}/components/memory/sdram/sim
                                                ${PROJECT_SOURCE_DIR}/components/memory/axi-bridge/sim)
 # The build IDs the models and bitstreams report, for runners to check.
@@ -122,7 +126,7 @@ target_compile_definitions(rs_sim_link PUBLIC RS_SHELL_RAM_BUILD_ID=${shell_ram_
 rs_sim_test(harness_test SOURCES tests/echo_test_test.cpp tests/sim_link_test.cpp tests/shell_test.cpp
                                tests/sdram_test.cpp tests/nes_test.cpp tests/hdmi_test.cpp tests/a2600_test.cpp
                                tests/a2600_hdmi_test.cpp tests/gb_test.cpp tests/gb_hdmi_test.cpp
-                               tests/sms_test.cpp)
+                               tests/sms_test.cpp tests/sms_hdmi_test.cpp)
 target_link_libraries(harness_test PRIVATE rs_sim_link)
 target_include_directories(harness_test PRIVATE ${PROJECT_SOURCE_DIR}/components/video/hdmi/sim)
 target_compile_definitions(harness_test PRIVATE
@@ -148,5 +152,6 @@ target_compile_definitions(harness_test PRIVATE
     RS_GB_HDMI_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/gb_hdmi_crc32.txt"
     RS_GB_CGB_STAT_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/gb_cgb_stat_probe.txt"
     RS_SMS_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/sms_frames_crc32.txt"
+    RS_SMS_HDMI_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/sms_hdmi_crc32.txt"
     RS_TIA_RGB_SV="${PROJECT_SOURCE_DIR}/components/video/tia/rtl/tia_rgb.sv"
     RS_TESTROMS="${RS_TESTROMS}")
