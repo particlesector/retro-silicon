@@ -150,6 +150,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `testroms/manifest-sms.toml`: the Master System's test ROMs: SingleStepTests' Z80 cases (MIT), ZEXDOC and ZEXALL in Maxim's port (GPL-2.0, fetched only), FluBBa's SMS VDP Test (built from source with WLA DX, its six result pages stepped through by an input script) and sverx's SMS Test Suite (its menu and System Info); `testroms/fetch.py` reads it.
 - `tools/mesen/sms_frames.py`: the Master System's golden frames and ZEXDOC's and ZEXALL's results from MesenCE (an export Master System II, NTSC, no BIOS, RAM zeroed, no FM sound), into `harness/golden/sms_frames_crc32.txt`; a frame is the 256 × 192 (224, 240) active picture as 6-bit palette values. A frame MesenCE gets wrong takes an `override` from Gearsystem, as `gb_frames.py`'s do from SameBoy: FluBBa's sprite page, where MesenCE fails "Offscreen Y; col".
 - `tools/frame.py --system sms`: renders and compares Master System frames.
+- `cpu/z80`: the Zilog Z80 (NMOS), the Master System's CPU, exact to the T-state: every opcode with the CB, ED, DD and FD prefixes and DD CB and FD CB, the undocumented flags, MEMPTR and Q, interrupt modes 0, 1 and 2, NMI, HALT, EI's delay, the R register, WAIT, `LD A,I`'s P/V quirk and a save-state port; all 1,604,000 of SingleStepTests' Z80 cases pass, the bus in every T-state included.
 
 ### Changed
 
