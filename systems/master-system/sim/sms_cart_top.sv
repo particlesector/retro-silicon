@@ -27,6 +27,11 @@ module sms_cart_top (
     output logic [7:0]   pix_y,
     output logic [5:0]   pix_color,
     output logic [8:0]   lines,
+    output logic         vid_we,
+    output logic [7:0]   vid_x,
+    output logic [7:0]   vid_y,
+    output logic [5:0]   vid_color,
+    output logic         vid_end,
     output logic         ce,
     output logic [15:0]  cpu_pc,
     output logic         cpu_boundary,
@@ -34,14 +39,15 @@ module sms_cart_top (
     output logic         clearing
 );
     logic [15:0] cart_addr;
-    logic        cart_en, cart_wr, cart_hi_wr, cart_hi;
+    logic        cart_en, cart_wr, cart_hi_wr, cart_hi, cart_rd, cpu_next;
     logic [7:0]  cart_wdata, cart_rdata;
 
     sms u_sms (
         .clk, .rst, .ce_m, .clearing,
-        .cart_addr, .cart_en, .cart_wr, .cart_hi_wr, .cart_wdata, .cart_rdata, .cart_hi,
+        .cart_addr, .cart_en, .cart_wr, .cart_hi_wr, .cart_wdata, .cart_rdata, .cart_hi, .cart_rd, .cpu_next,
         .keys, .keys2, .sdsc_data, .sdsc_valid, .sdsc_stop,
-        .frame_end, .pix_we, .pix_x, .pix_y, .pix_color, .lines, .ce,
+        .frame_end, .pix_we, .pix_x, .pix_y, .pix_color, .lines,
+        .vid_we, .vid_x, .vid_y, .vid_color, .vid_end, .ce,
         .cpu_pc, .cpu_boundary, .cpu_halt);
 
     sms_cart u_cart (
@@ -50,5 +56,5 @@ module sms_cart_top (
         .rom_log2, .rom_addr, .rom_q,
         .sh_we, .sh_addr, .sh_wdata, .sh_sel, .sh_q);
 
-    wire unused = &{1'b0, cart_en};
+    wire unused = &{1'b0, cart_en, cart_rd, cpu_next};
 endmodule

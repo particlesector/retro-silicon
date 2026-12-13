@@ -13,6 +13,7 @@
 #include "Vgb_hdmi_sim.h"
 #include "Vgb_sim.h"
 #include "Vshell_ram_sim.h"
+#include "Vsms_hdmi_sim.h"
 #include "Vsms_sim.h"
 #include "Vnes_axi_sim.h"
 #include "Vnes_ext_sim.h"
@@ -416,6 +417,8 @@ namespace {
 
 // The Game Boy with HDMI on the 20K's clocks, its cartridge's ROM in the SDRAM: NesHdmiT's.
 using GbHdmi = NesHdmiT<Vgb_hdmi_sim>;
+// ...and the Master System's.
+using SmsHdmi = NesHdmiT<Vsms_hdmi_sim>;
 // ...and on the Tang Console 138K's, the ROM in its SDRAM module: X16HdmiT's.
 using GbConsoleHdmi = X16HdmiT<Vgb_console_sim>;
 
@@ -437,5 +440,10 @@ std::unique_ptr<SimLink> make_gb_axi_sim() {
 std::unique_ptr<SimLink> make_gb_sim() { return std::make_unique<SimLink>(std::make_unique<Verilated<Vgb_sim>>()); }
 
 std::unique_ptr<SimLink> make_sms_sim() { return std::make_unique<SimLink>(std::make_unique<Verilated<Vsms_sim>>()); }
+
+std::unique_ptr<SimLink> make_sms_hdmi_sim(std::function<void(uint32_t)> on_symbol) {
+    return std::make_unique<SimLink>(std::make_unique<SmsHdmi>(std::move(on_symbol)), kNesHdmiClksPerBit, 64,
+                                     kNesHdmiClockHz);
+}
 
 } // namespace rig

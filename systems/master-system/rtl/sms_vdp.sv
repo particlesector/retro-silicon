@@ -18,6 +18,13 @@
 // for the fetches (port A); the CPU's slots and its data-port reads use
 // port B. A fetch's word comes a clock after its dot and is taken then.
 //
+// For a display (`vid_*`) it also gives a window of 240 lines, each the
+// picture's 256 pixels: the picture in the middle, and the border colour on
+// the lines above and below it (24 each way at 192 lines, 8 at 224, none at
+// 240), as a TV shows the border. `vid_end` marks the window's last line's
+// end, where a system keeping pace with a display waits, so that the next
+// window's first line always comes the same 22 lines after.
+//
 // Not built (MesenCE has them; S3 of the roadmap): the legacy TMS9918 modes
 // (mode 4 off draws mode 4 here), the Master System I's differences, PAL.
 module sms_vdp #(
@@ -46,7 +53,13 @@ module sms_vdp #(
     output logic [7:0]  pix_x,
     output logic [7:0]  pix_y,
     output logic [5:0]  pix_color,  // its colour as CRAM holds it: red bits 0-1, green 2-3, blue 4-5
-    output logic [8:0]  lines       // the picture's lines: 192, 224 or 240
+    output logic [8:0]  lines,      // the picture's lines: 192, 224 or 240
+
+    output logic        vid_we,     // a pixel of the display's window, at a ce_dot clock
+    output logic [7:0]  vid_x,
+    output logic [7:0]  vid_y,      // its line in the window, 0 to 239
+    output logic [5:0]  vid_color,
+    output logic        vid_end     // the window's last line ends
 );
     // The kinds of fetch.
     typedef enum logic [2:0] {F_NONE, F_NT, F_TILE01, F_TILE23, F_EVAL, F_SPRX, F_SPR01, F_SPR23} fetch_t;
@@ -142,6 +155,13 @@ module sms_vdp #(
     logic        eval_rst;  // the evaluation starts again at sprite 0, before this dot's
     logic        draw;
     logic [8:0]  so;        // the dot in the sprite fetches, from 264
+
+    // The display's window: the picture, and the border's lines above and below it.
+    wire [8:0] pad    = 9'd120 - (lines >> 1);          // 24, 8 or 0
+    wire       win_lo = line < lines + pad;              // the picture and the border under it
+    wire       win_hi = pad != 9'd0 && line >= 9'd262 - pad;  // the border over it
+    wire [7:0] win_y  = 8'(win_lo ? line + pad : line + pad - 9'd262);
+    wire       wdraw  = (win_lo || win_hi) && cyc >= 9'd8 && cyc < 9'd264;
 
     // Sprite evaluation's state.
     logic [7:0] ev_cnt;     // the next sprite, $FF stopped at $D0
@@ -365,6 +385,8 @@ module sms_vdp #(
         frame_end  <= 1'b0;
         pause_tick <= 1'b0;
         pix_we     <= 1'b0;
+        vid_we     <= 1'b0;
+        vid_end    <= 1'b0;
         if (rst) begin
             // MesenCE's state without a BIOS
             {m2, mode4, spr_left, line_ie, mask_col, hlock, vlock} <= 7'b1101100;
@@ -465,6 +487,10 @@ module sms_vdp #(
                 end
 
                 // The pixel, then the sprites shift.
+                if (wdraw) begin
+                    vid_we <= 1'b1; vid_x <= px; vid_y <= win_y;
+                    vid_color <= !visible ? cram[{1'b1, bgc}] : !disp && slot_c ? buf_now[5:0] : pcolor;
+                end
                 if (draw) begin
                     pix_we <= visible; pix_x <= px; pix_y <= line[7:0];
                     pix_color <= !disp && slot_c ? buf_now[5:0] : pcolor;
@@ -519,6 +545,7 @@ module sms_vdp #(
                     l   = line + 9'd1;
                     vsl = vs_latch;
                     if (l == lines) frame_end <= 1'b1;
+                    if (l == lines + pad) vid_end <= 1'b1;
                     else if (l >= 9'd262) begin
                         l = 9'd0;
                         vsl = vscroll;

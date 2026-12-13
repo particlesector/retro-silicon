@@ -59,6 +59,8 @@ module sms #(
     output logic [7:0]  cart_wdata,
     input  logic [7:0]  cart_rdata,  // the cartridge's byte at cart_addr, a clock after it came
     input  logic        cart_hi,     // the cartridge maps its RAM at $C000-$FFFF
+    output logic        cart_rd,     // the CPU's read strobe is on the cartridge's slot below $C000
+    output logic        cpu_next,    // the next master tick makes a CPU T-state (from registers)
 
     input  logic [6:0]  keys,        // controller 1, 1 pressed: Pause, 2, 1, right, left, down, up (bit 6 to 0)
     input  logic [5:0]  keys2,       // controller 2: 2, 1, right, left, down, up
@@ -73,6 +75,11 @@ module sms #(
     output logic [7:0]  pix_y,
     output logic [5:0]  pix_color,
     output logic [8:0]  lines,       // the picture's lines: 192, 224 or 240
+    output logic        vid_we,      // the display's window (sms_vdp's)
+    output logic [7:0]  vid_x,
+    output logic [7:0]  vid_y,
+    output logic [5:0]  vid_color,
+    output logic        vid_end,
     output logic        ce,          // a CPU T-state (for the system's counts)
     output logic [15:0] cpu_pc,
     output logic        cpu_boundary,
@@ -90,6 +97,7 @@ module sms #(
             if (ce_m) m6 <= m6 == 3'd5 ? 3'd0 : m6 + 3'd1;
         end
     assign ce_dot = ce_m && m6[0] == 1'(DOT_PHASE);
+    assign cpu_next = m6 == 3'(CPU_PHASE) || m6 == 3'(CPU_PHASE + 3);
 
     // ---- The CPU ----
     logic [15:0] a;
@@ -156,6 +164,7 @@ module sms #(
     assign cart_wdata = dout;
     assign cart_wr    = ce && mem_wr && cart_en;
     assign cart_hi_wr = !wram_on;
+    assign cart_rd    = mreq && rd && !hi && cart_en;
 
     // ---- The joypad ports ----
     // A pin set as an output reads back the level written (the export console's: the Japanese one
@@ -183,7 +192,8 @@ module sms #(
         .port_rd(ce && vdp_port && rd), .port_wr(ce && io_wr && pg == 2'b10),
         .port_wdata(dout), .port_rdata(vdp_rdata), .th_rise,
         .irq(vdp_irq), .pause_tick, .frame_end,
-        .pix_we, .pix_x, .pix_y, .pix_color, .lines);
+        .pix_we, .pix_x, .pix_y, .pix_color, .lines,
+        .vid_we, .vid_x, .vid_y, .vid_color, .vid_end);
 
     // The CPU samples /INT in an instruction's last T-state, a T-state after
     // the point where it reads and writes ports (the end of T3). MesenCE
