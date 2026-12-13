@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+// For sms_roms_test: the console (sms) with a Sega-mapper cartridge (sms_cart),
+// the ROM outside on `rom_addr`/`rom_q` (the test serves it a clock later, as
+// block RAM would), and the cartridge's RAM on sms_cart's shell port.
+module sms_cart_top (
+    input  logic         clk,
+    input  logic         rst,
+    input  logic         ce,
+    input  logic [4:0]   rom_log2,
+    output logic [21:0]  rom_addr,
+    input  logic [7:0]   rom_q,
+
+    input  logic         sh_sel,
+    input  logic         sh_we,
+    input  logic [14:0]  sh_addr,
+    input  logic [7:0]   sh_wdata,
+    output logic [7:0]   sh_q,
+
+    input  logic [6:0]   keys,
+    input  logic [5:0]   keys2,
+    output logic [7:0]   sdsc_data,
+    output logic         sdsc_valid,
+    output logic         sdsc_stop,
+    output logic         frame_end,
+    output logic [15:0]  cpu_pc,
+    output logic         cpu_boundary,
+    output logic         cpu_halt,
+    output logic         clearing
+);
+    logic [15:0] cart_addr;
+    logic        cart_en, cart_wr, cart_hi_wr, cart_hi;
+    logic [7:0]  cart_wdata, cart_rdata;
+
+    sms u_sms (
+        .clk, .rst, .ce, .clearing,
+        .cart_addr, .cart_en, .cart_wr, .cart_hi_wr, .cart_wdata, .cart_rdata, .cart_hi,
+        .keys, .keys2, .sdsc_data, .sdsc_valid, .sdsc_stop,
+        .frame_end, .cpu_pc, .cpu_boundary, .cpu_halt);
+
+    sms_cart u_cart (
+        .clk, .rst,
+        .addr(cart_addr), .wr(cart_wr), .hi_wr(cart_hi_wr), .wdata(cart_wdata), .rdata(cart_rdata), .hi(cart_hi),
+        .rom_log2, .rom_addr, .rom_q,
+        .sh_we, .sh_addr, .sh_wdata, .sh_sel, .sh_q);
+
+    wire unused = &{1'b0, cart_en};
+endmodule

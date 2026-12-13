@@ -151,6 +151,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - `tools/mesen/sms_frames.py`: the Master System's golden frames and ZEXDOC's and ZEXALL's results from MesenCE (an export Master System II, NTSC, no BIOS, RAM zeroed, no FM sound), into `harness/golden/sms_frames_crc32.txt`; a frame is the 256 × 192 (224, 240) active picture as 6-bit palette values. A frame MesenCE gets wrong takes an `override` from Gearsystem, as `gb_frames.py`'s do from SameBoy: FluBBa's sprite page, where MesenCE fails "Offscreen Y; col".
 - `tools/frame.py --system sms`: renders and compares Master System frames.
 - `cpu/z80`: the Zilog Z80 (NMOS), the Master System's CPU, exact to the T-state: every opcode with the CB, ED, DD and FD prefixes and DD CB and FD CB, the undocumented flags, MEMPTR and Q, interrupt modes 0, 1 and 2, NMI, HALT, EI's delay, the R register, WAIT, `LD A,I`'s P/V quirk and a save-state port; all 1,604,000 of SingleStepTests' Z80 cases pass, the bus in every T-state included.
+- `systems/master-system`: the Master System (an export Master System II, without a BIOS): the Z80 on the console's memory map and port decoding, with its work RAM, the memory and I/O control ports, the joypad ports with TH and TR, Pause as the NMI and the SDSC debug console's port; a Sega-mapper cartridge with its RAM (`sms_cart`); `sms_sys` under the test shell, and the harness's `rig::sms`. ZEXDOC and ZEXALL run on it in the sim. The VDP and the PSG are still to come.
 
 ### Changed
 

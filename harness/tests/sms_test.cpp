@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+// systems/master-system's sms_sys through its test shell, in the sim, as a board runs it: ZEXDOC's
+// first 200 frames print its header and first tests to the SDSC console and cartridge RAM alike,
+// none failing. systems/master-system's sms_roms_test runs ZEXDOC and ZEXALL on the bare system (to
+// the end with RS_SMS_LONG=1). Skipped when the ROMs aren't fetched (testroms/fetch.py).
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "rig/sim_systems.hpp"
+#include "rig/sms.hpp"
+
+namespace {
+
+std::vector<uint8_t> read_file(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+
+} // namespace
+
+TEST_CASE("sms_sys: ZEXDOC's first tests through the shell") {
+    const char* env = std::getenv("RS_TESTROMS");
+    const std::string roms = env ? env : RS_TESTROMS;
+    const auto golden = rig::sms::load_golden(RS_SMS_GOLDEN);
+    auto g = std::find_if(golden.begin(), golden.end(), [](auto& x) { return x.id == "zexdoc"; });
+    REQUIRE(g != golden.end());
+    const auto rom = read_file(roms + "/" + g->path);
+    if (rom.empty()) SKIP("no " << roms << "/" << g->path);
+    auto link = rig::make_sms_sim();
+    auto r = rig::sms::zex_test(*link, *g, rom, 200, RS_SMS_BUILD_ID);
+    INFO(r.detail << " (" << r.notes << ")");
+    CHECK(r.passed);
+    CHECK(r.notes.find(" 0 bytes") == std::string::npos);
+}
+
+TEST_CASE("sms_sys: a cartridge too big for its room") {
+    auto link = rig::make_sms_sim();
+    rig::shell::Client client(*link);
+    rig::sms::Console sms(client);
+    CHECK(client.peek(rig::sms::kRegs + rig::sms::kRomRoom, 2) == std::vector<uint8_t>{18, 15});
+    sms.hold_reset();
+    CHECK(sms.load(std::vector<uint8_t>(512 * 1024, 0)) == std::string(rig::sms::Console::kNoRoom));
+}

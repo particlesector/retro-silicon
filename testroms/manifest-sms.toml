@@ -7,8 +7,9 @@
 # 315-5246 VDP, NTSC, no FM sound, no BIOS) or gg (the Game Gear). A ROM
 # starts as a BIOS leaves the console when it hands over, with RAM zeroed.
 # needs: the parts of the console the ROM exercises.
-# check = "zex": ZEXDOC's and ZEXALL's text in cartridge RAM (from $8000, ASCII,
-# ending at a 0), which they write as they print it: a pass ends with "Tests
+# check = "zex": ZEXDOC's and ZEXALL's text in cartridge RAM (16 KB from $8000,
+# cleared to spaces first; the text ends at its last character that isn't
+# white space), which they write as they print it: a pass ends with "Tests
 # complete" and has no " expected " (a test's CRC differing).
 # check = "frame": no result of its own; the core's frame `frames` must match
 # MesenCE's (tools/mesen/sms_frames.py).
