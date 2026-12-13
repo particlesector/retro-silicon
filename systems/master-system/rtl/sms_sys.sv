@@ -5,12 +5,15 @@
 // console's bytes (where ZEXDOC and ZEXALL print, as blargg's ROMs use the
 // Game Boy's serial port) and the cartridge's RAM.
 //
-// T-states come at T_NUM/T_DEN of the clock (clock_enable), at least 2
-// clocks apart, while the system runs. It stops between T-states, so stopping
-// and starting leave it exactly as if it had run on: the same on any board
-// and in the sim.
+// The master clock ticks at M_NUM/M_DEN of the clock (clock_enable), at least
+// 2 clocks apart, while the system runs; the CPU's T-states and the VDP's dots
+// come from it (sms). It stops between ticks, so stopping and starting leave
+// it exactly as if it had run on: the same on any board and in the sim.
 //
-// Until the VDP (S3), a frame is 59,736 T-states (sms's `frame_end`).
+// A frame ends as MesenCE's do (sms_vdp's `frame_end`), and the system takes
+// each frame's CRC-32 as its pixels come, as sms_frames.py takes MesenCE's:
+// 2 bytes a pixel, low first (the colour as CRAM holds it, then 0), row by
+// row; register 18 holds the last frame's, and register 1C its lines.
 //
 // Shell address map (README.md has the registers):
 //   0x00000000-...         the cartridge's ROM, 2^ROM_LOG2 bytes, written and read while held in reset
@@ -24,8 +27,8 @@
 module sms_sys #(
     parameter int          CLKS_PER_BIT = 18,       // 27 MHz / 18 = 1.5 Mbaud
     parameter int          IDLE_CLKS    = 270_000,  // 10 ms at 27 MHz
-    parameter int          T_NUM        = 35,       // T-states per T_DEN clocks: the console's
-    parameter int          T_DEN        = 264,      //   3.579545 MHz (315/88) from 27 MHz
+    parameter int          M_NUM        = 105,      // master ticks per M_DEN clocks: the console's
+    parameter int          M_DEN        = 264,      //   10.738635 MHz (945/88) from 27 MHz
     parameter int          ROM_LOG2     = 18,       // room for the cartridge's ROM: 2^ROM_LOG2 bytes (14 to 22)
     parameter logic [31:0] BUILD_ID     = '0
 ) (
@@ -64,12 +67,12 @@ module sms_sys #(
     logic ram_clearing;  // the console zeroing its RAM after a reset
     wire running = ctrl[0] && !rst && !ram_clearing && !at_limit;
 
-    // ---- T-states ----
-    logic ce;
+    // ---- The master clock ----
+    logic ce_m, ce;
     /* verilator lint_off UNUSEDSIGNAL */
     logic ce_held;
     /* verilator lint_on UNUSEDSIGNAL */
-    clock_enable #(.NUM(T_NUM), .DEN(T_DEN)) u_ce (.clk, .rst, .en(running), .hold(1'b0), .ce, .held(ce_held));
+    clock_enable #(.NUM(M_NUM), .DEN(M_DEN)) u_ce (.clk, .rst, .en(running), .hold(1'b0), .ce(ce_m), .held(ce_held));
 
     // ---- The system ----
     logic [15:0] cart_addr, cpu_pc;
@@ -77,11 +80,30 @@ module sms_sys #(
     logic [7:0]  cart_wdata, cart_rdata;
     logic [7:0]  sdsc_data;
     logic        sdsc_valid, sdsc_stop, frame_end, cpu_boundary, cpu_halt;
+    logic        pix_we;
+    logic [7:0]  pix_x, pix_y;
+    logic [5:0]  pix_color;
+    logic [8:0]  lines;
     sms u_sms (
-        .clk, .rst, .ce, .clearing(ram_clearing),
+        .clk, .rst, .ce_m, .clearing(ram_clearing),
         .cart_addr, .cart_en, .cart_wr, .cart_hi_wr, .cart_wdata, .cart_rdata, .cart_hi,
         .keys, .keys2, .sdsc_data, .sdsc_valid, .sdsc_stop,
-        .frame_end, .cpu_pc, .cpu_boundary, .cpu_halt);
+        .frame_end, .pix_we, .pix_x, .pix_y, .pix_color, .lines, .ce,
+        .cpu_pc, .cpu_boundary, .cpu_halt);
+
+    // ---- Each frame's CRC, as its pixels come ----
+    logic [31:0] crc_now, frame_crc;
+    logic [8:0]  frame_lines;
+    crc32 #(.W(16)) u_fcrc (.clk, .rst(rst || frame_end), .en(pix_we), .data({10'd0, pix_color}),
+                            .crc(crc_now), .st_we(1'b0), .st_wdata(32'd0));
+    always_ff @(posedge clk)
+        if (rst) begin
+            frame_crc   <= '0;
+            frame_lines <= '0;
+        end else if (frame_end) begin
+            frame_crc   <= crc_now;
+            frame_lines <= lines;
+        end
 
     // ---- The cartridge: the mapper and its RAM (sms_cart), and the ROM ----
     wire sh_rom  = s_req && s_addr[31:24] == 8'h00 && s_addr[23:ROM_LOG2] == '0;
@@ -151,6 +173,8 @@ module sms_sys #(
             5'h03: reg_q = r[1:0] == 2'd0 ? {4'd0, cpu_halt, sdsc_stopped, running, at_limit} : 8'd0;
             5'h04: reg_q = byte_of(stop_frame, r[1:0]);
             5'h05: reg_q = byte_of(frames, r[1:0]);
+            5'h06: reg_q = byte_of(frame_crc, r[1:0]);
+            5'h07: reg_q = byte_of({23'd0, frame_lines}, r[1:0]);
             5'h08: reg_q = byte_of(sdsc_count, r[1:0]);
             5'h09: reg_q = byte_of({18'd0, keys2, 1'b0, keys}, r[1:0]);
             5'h0A: reg_q = byte_of({cpu_pc, 16'd0}, r[1:0]);
@@ -211,5 +235,5 @@ module sms_sys #(
         end
     assign led = ~{beat[24], at_limit, running, 1'b0, stalled, bad_frame};
 
-    wire unused = &{1'b0, cpu_boundary, cart_en, rom_full};
+    wire unused = &{1'b0, cpu_boundary, cart_en, rom_full, pix_x, pix_y};
 endmodule

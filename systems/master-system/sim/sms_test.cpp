@@ -4,7 +4,8 @@
 // command (1 to port $FC): the state without a BIOS, work RAM and its mirror,
 // the ports that read the open bus, the memory control port ($3E), the Sega
 // mapper's slots, its RAM at $8000 and $C000, the joypad ports with TH and TR,
-// and Pause as an NMI.
+// Pause as an NMI, and the VDP's 192, 224 and 240-line modes (which no test ROM
+// covers): the V counter's jump and the frame's lines.
 #include <catch2/catch_test_macros.hpp>
 
 #include <verilated.h>
@@ -33,6 +34,15 @@ struct Asm {
     Asm& peek(int a) { return ld_a_mem(a).report(); }
     Asm& port(int p) { return in_a(p).report(); }
     Asm& stop() { return ld_a(1).out_a(0xFC).db({0x18, 0xFE}); }  // and JR $
+    Asm& vdp_reg(int r, int v) { return ld_a(v).out_a(0xBF).ld_a(0x80 | r).out_a(0xBF); }
+    // Waits for the V counter to read `v`, then for it to change, and reports what it reads then.
+    Asm& after_v(int v) {
+        const int w1 = here();
+        in_a(0x7E).db({0xFE, v, 0x20, (w1 - (here() + 4)) & 0xFF});   // CP v; JR NZ,w1
+        const int w2 = here();
+        in_a(0x7E).db({0xFE, v, 0x28, (w2 - (here() + 4)) & 0xFF});   // CP v; JR Z,w2
+        return report();
+    }
     int here() const { return static_cast<int>(b.size()); }
 };
 
@@ -41,6 +51,7 @@ public:
     std::vector<uint8_t> rom;
     uint8_t keys = 0, keys2 = 0;
     std::vector<uint8_t> out;  // the bytes written to port $FD
+    std::vector<int> frame_lines;  // the picture's lines as each frame ends, each change once
     bool stopped = false;
     long frames = 0;
 
@@ -66,21 +77,29 @@ public:
         while (m->clearing) clock();
     }
 
-    // Runs T-states until the program stops, or `limit` T-states have run.
+    long tstates = 0;
+
+    // Runs until the program stops, or `limit` T-states have run.
     void run(long limit = 200000) {
-        for (long t = 0; t < limit && !stopped; t++) tstate();
+        const long end = tstates + limit;
+        while (tstates < end && !stopped) tick();
     }
-    void tstate() {
-        m->keys = keys;
-        m->keys2 = keys2;
-        m->ce = 1;
-        m->eval();
-        if (m->sdsc_valid) out.push_back(m->sdsc_data);
-        if (m->sdsc_stop) stopped = true;
-        if (m->frame_end) frames++;
-        clock();
-        m->ce = 0;
-        clock();
+    // One master clock tick, over 2 clocks (sms_roms_test's pace).
+    void tick() {
+        for (int k = 0; k < 2; k++) {
+            m->keys = keys;
+            m->keys2 = keys2;
+            m->ce_m = k == 0;
+            m->eval();
+            if (m->sdsc_valid) out.push_back(m->sdsc_data);
+            if (m->sdsc_stop) stopped = true;
+            if (m->frame_end) {
+                frames++;
+                if (frame_lines.empty() || frame_lines.back() != m->lines) frame_lines.push_back(m->lines);
+            }
+            if (m->ce) tstates++;
+            clock();
+        }
     }
 
 private:
@@ -109,13 +128,15 @@ TEST_CASE("Master System: the state without a BIOS, work RAM and the open bus") 
     Asm p;
     p.peek(0xC000).peek(0xC001).peek(0xDFFF);           // $AB, as a BIOS leaves port $3E's value; then 0s
     p.ld_a(0x5A).ld_mem_a(0xC123).peek(0xE123);         // the mirror
-    p.port(0x3E).port(0x7E).port(0x7F).port(0xBE).port(0xBF).port(0x3F);  // the open bus (no VDP yet)
+    p.port(0x3E).port(0x3F);                            // the open bus
+    p.port(0xBF).port(0xBF).port(0xBE);                 // the VDP: VBlank and overflow pending as a BIOS leaves
+                                                        // them, cleared by the read; its buffer: 0
     p.port(0xDC).port(0xDD).port(0xC0).port(0xFF);      // the joypads, nothing pressed; $C0 and $FF mirror them
     p.stop();
     Bench b(p.b);
     b.run();
     REQUIRE(b.stopped);
-    CHECK(b.out == bytes({0xAB, 0x00, 0x00, 0x5A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}));
+    CHECK(b.out == bytes({0xAB, 0x00, 0x00, 0x5A, 0xFF, 0xFF, 0xDF, 0x1F, 0x00, 0xFF, 0xFF, 0xFF, 0xFF}));
 }
 
 TEST_CASE("Master System: the Sega mapper's slots and RAM") {
@@ -207,7 +228,7 @@ TEST_CASE("Master System: Pause is the NMI, once a press") {
     Bench b(p.b);
     auto run_frames = [&](long n) {
         long end = b.frames + n;
-        while (b.frames < end) b.tstate();
+        while (b.frames < end) b.tick();
     };
     run_frames(2);
     CHECK(b.out.empty());
@@ -221,4 +242,23 @@ TEST_CASE("Master System: Pause is the NMI, once a press") {
     b.keys = 0;
     run_frames(2);
     CHECK(b.out == bytes({0x66, 0x66}));
+}
+
+TEST_CASE("Master System: the VDP's 224 and 240-line modes") {
+    Asm p;
+    p.vdp_reg(0, 0x36);               // M2 and mode 4, as a BIOS leaves them
+    p.vdp_reg(1, 0x50);               // M1: 224 lines
+    p.after_v(0xEA);                  // 234 reads $EA, then 235 reads $E5 (262 lines in all)
+    p.vdp_reg(1, 0x48);               // M3: 240 lines
+    p.after_v(0xFF);                  // no jump: $FF, then $00 for line 256
+    p.vdp_reg(1, 0x40);               // 192 lines
+    p.after_v(0xDA);                  // 218 reads $DA, then 219 reads $D5
+    p.after_v(0x00);                  // a frame on: line 1
+    p.stop();
+    Bench b(p.b);
+    b.run(2000000);
+    REQUIRE(b.stopped);
+    CHECK(b.out == bytes({0xE5, 0x00, 0xD5, 0x01}));
+    // The frames ended with each mode's picture, the first still 192 lines (set before the program ran).
+    CHECK(b.frame_lines == std::vector<int>{224, 240, 192});
 }
