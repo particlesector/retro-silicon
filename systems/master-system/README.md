@@ -145,7 +145,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
 
 ## Status
 
-- **ZEXDOC and ZEXALL:** RESULTS_PENDING
+- **ZEXDOC and ZEXALL:** both pass to the end in `sms_roms_test` with `RS_SMS_LONG=1`. ZEXDOC suspends the SDSC console at frame 267,421 and ZEXALL at 316,798; MesenCE's results come at 267,420 and 316,800, which its check (every 60 frames) rounds up. The text in cartridge RAM matches the SDSC console's text. The two runs took 3 h 45 min together on two threads. Until the VDP (S3), a frame here is 59,736 T-states from reset, not lined up with MesenCE's frames, so the counts can differ by a frame or so.
 - **Still to come:**
   - the VDP (S3), with the frame and line interrupts and the H counter's latch on TH;
   - the PSG (S5);
