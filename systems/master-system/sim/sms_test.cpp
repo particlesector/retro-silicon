@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: Apache-2.0
+// The console's own parts, by small programs that report what they read through
+// the SDSC debug console's port ($FD) and stop with its "suspend emulation"
+// command (1 to port $FC): the state without a BIOS, work RAM and its mirror,
+// the ports that read the open bus, the memory control port ($3E), the Sega
+// mapper's slots, its RAM at $8000 and $C000, the joypad ports with TH and TR,
+// and Pause as an NMI.
+#include <catch2/catch_test_macros.hpp>
+
+#include <verilated.h>
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "Vsms_cart_top.h"
+
+namespace {
+
+// A program's bytes, with the few instructions these tests use.
+struct Asm {
+    std::vector<uint8_t> b;
+    Asm& db(std::initializer_list<int> v) {
+        for (int x : v) b.push_back(static_cast<uint8_t>(x));
+        return *this;
+    }
+    Asm& ld_a(int n) { return db({0x3E, n}); }
+    Asm& ld_a_mem(int a) { return db({0x3A, a & 0xFF, a >> 8}); }
+    Asm& ld_mem_a(int a) { return db({0x32, a & 0xFF, a >> 8}); }
+    Asm& in_a(int p) { return db({0xDB, p}); }
+    Asm& out_a(int p) { return db({0xD3, p}); }
+    Asm& report() { return out_a(0xFD); }
+    Asm& peek(int a) { return ld_a_mem(a).report(); }
+    Asm& port(int p) { return in_a(p).report(); }
+    Asm& stop() { return ld_a(1).out_a(0xFC).db({0x18, 0xFE}); }  // and JR $
+    int here() const { return static_cast<int>(b.size()); }
+};
+
+class Bench {
+public:
+    std::vector<uint8_t> rom;
+    uint8_t keys = 0, keys2 = 0;
+    std::vector<uint8_t> out;  // the bytes written to port $FD
+    bool stopped = false;
+    long frames = 0;
+
+    explicit Bench(std::vector<uint8_t> image) : ctx(std::make_unique<VerilatedContext>()),
+                                                 m(std::make_unique<Vsms_cart_top>(ctx.get())) {
+        int log2 = 14;
+        while ((size_t{1} << log2) < image.size()) log2++;
+        rom.assign(size_t{1} << log2, 0xFF);
+        std::copy(image.begin(), image.end(), rom.begin());
+        m->rom_log2 = static_cast<uint8_t>(log2);
+        m->rst = 1;
+        m->sh_sel = 1;
+        m->sh_we = 1;
+        m->sh_wdata = 0;
+        for (uint32_t i = 0; i < 32768; i++) {
+            m->sh_addr = static_cast<uint16_t>(i);
+            clock();
+        }
+        m->sh_we = 0;
+        m->rst = 0;
+        m->sh_sel = 0;
+        clock();
+        while (m->clearing) clock();
+    }
+
+    // Runs T-states until the program stops, or `limit` T-states have run.
+    void run(long limit = 200000) {
+        for (long t = 0; t < limit && !stopped; t++) tstate();
+    }
+    void tstate() {
+        m->keys = keys;
+        m->keys2 = keys2;
+        m->ce = 1;
+        m->eval();
+        if (m->sdsc_valid) out.push_back(m->sdsc_data);
+        if (m->sdsc_stop) stopped = true;
+        if (m->frame_end) frames++;
+        clock();
+        m->ce = 0;
+        clock();
+    }
+
+private:
+    std::unique_ptr<VerilatedContext> ctx;
+    std::unique_ptr<Vsms_cart_top> m;
+    void clock() {
+        uint32_t a = m->rom_addr & static_cast<uint32_t>(rom.size() - 1);
+        m->clk = 0;
+        m->eval();
+        m->clk = 1;
+        m->eval();
+        m->rom_q = rom[a];
+        m->eval();
+    }
+};
+
+std::vector<uint8_t> bytes(std::initializer_list<int> v) {
+    std::vector<uint8_t> o;
+    for (int x : v) o.push_back(static_cast<uint8_t>(x));
+    return o;
+}
+
+} // namespace
+
+TEST_CASE("Master System: the state without a BIOS, work RAM and the open bus") {
+    Asm p;
+    p.peek(0xC000).peek(0xC001).peek(0xDFFF);           // $AB, as a BIOS leaves port $3E's value; then 0s
+    p.ld_a(0x5A).ld_mem_a(0xC123).peek(0xE123);         // the mirror
+    p.port(0x3E).port(0x7E).port(0x7F).port(0xBE).port(0xBF).port(0x3F);  // the open bus (no VDP yet)
+    p.port(0xDC).port(0xDD).port(0xC0).port(0xFF);      // the joypads, nothing pressed; $C0 and $FF mirror them
+    p.stop();
+    Bench b(p.b);
+    b.run();
+    REQUIRE(b.stopped);
+    CHECK(b.out == bytes({0xAB, 0x00, 0x00, 0x5A, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}));
+}
+
+TEST_CASE("Master System: the Sega mapper's slots and RAM") {
+    // 128 KB: bank n is filled with n, but bank 0, which holds the program.
+    std::vector<uint8_t> rom(0x20000);
+    for (size_t i = 0x4000; i < rom.size(); i++) rom[i] = static_cast<uint8_t>(i >> 14);
+    Asm p;
+    p.peek(0x4400).peek(0x8400);                                      // 1, 2 from reset
+    p.ld_a(5).ld_mem_a(0xFFFF).peek(0x8400);                          // slot 2: 5
+    p.ld_a(3).ld_mem_a(0xFFFE).peek(0x4400);                          // slot 1: 3
+    p.ld_a(9).ld_mem_a(0xFFFF).peek(0x8400);                          // 9 wraps to 1 in 8 banks
+    p.peek(0xFFFF);                                                   // work RAM took the write: 9
+    p.ld_a(6).ld_mem_a(0xFFFD).peek(0x0400).peek(0x03FF);             // slot 0: 6, but its first 1 KB stays bank 0's
+    p.ld_a(0).ld_mem_a(0xFFFD);
+    // RAM at $8000: bank 0 then 1, each its own.
+    p.ld_a(0x08).ld_mem_a(0xFFFC).ld_a(0x5A).ld_mem_a(0x8000).peek(0x8000);  // $5A
+    p.ld_a(0x0C).ld_mem_a(0xFFFC).peek(0x8000);                              // bank 1: 0
+    p.ld_a(0xA5).ld_mem_a(0x8000);
+    p.ld_a(0x08).ld_mem_a(0xFFFC).peek(0x8000);                              // bank 0: $5A
+    p.ld_a(0x00).ld_mem_a(0xFFFC).peek(0x8000);                              // ROM again: slot 2's bank 1
+    // RAM at $C000 too (the other bank): work RAM wins there while it's on, and the RAM shows with it
+    // off (port $3E's bit 4).
+    p.ld_a(0x10).ld_mem_a(0xFFFC).peek(0xC000);                              // work RAM: $AB
+    p.ld_a(0xBB).out_a(0x3E).peek(0xC000);                                   // the RAM's bank 1: $A5
+    p.ld_a(0x77).ld_mem_a(0xC001);
+    p.ld_a(0xAB).out_a(0x3E).peek(0xC001);                                   // work RAM didn't take it: 0
+    p.ld_a(0x0C).ld_mem_a(0xFFFC).peek(0x8001);                              // the RAM did: $77
+    p.ld_a(0x00).ld_mem_a(0xFFFC);
+    // Work RAM off with the RAM not at $C000: work RAM still reads there (MesenCE's).
+    p.ld_a(0xBB).out_a(0x3E).peek(0xC000).ld_a(0xAB).out_a(0x3E);           // $AB
+    p.stop();
+    std::copy(p.b.begin(), p.b.end(), rom.begin());
+    REQUIRE(p.b.size() < 0x3FF);
+    rom[0x3FF] = 0xEE;
+    for (size_t i = 0x400; i < 0x4000; i++) rom[i] = 0;
+    Bench b(rom);
+    b.run();
+    REQUIRE(b.stopped);
+    CHECK(b.out == bytes({1, 2, 5, 3, 1, 9, 6, 0xEE, 0x5A, 0, 0x5A, 1, 0xAB, 0xA5, 0, 0x77, 0xAB}));
+}
+
+TEST_CASE("Master System: the cartridge's slot and I/O off (port $3E)") {
+    // Code copied to work RAM turns the cartridge's slot off, reads, and turns it on again.
+    Asm ram;
+    ram.ld_a(0xEB).out_a(0x3E).peek(0x4000).peek(0x8000).peek(0xC000);  // $FF $FF, work RAM still $AB
+    ram.ld_a(0xAB).out_a(0x3E).db({0xC3, 0x00, 0x10});                   // JP $1000
+    Asm p;
+    p.db({0x21, 0x00, 0xC8});                                            // LD HL,$C800
+    for (uint8_t x : ram.b) p.db({0x36, x, 0x23});                       // LD (HL),x; INC HL
+    p.db({0xC3, 0x00, 0xC8});                                            // JP $C800
+    std::vector<uint8_t> rom(0x8000, 0x42);
+    std::copy(p.b.begin(), p.b.end(), rom.begin());
+    Asm back;
+    back.peek(0x4000);                                                   // the slot is back: $42
+    back.port(0xDC).ld_a(0xAF).out_a(0x3E).port(0xDC).port(0xDD);        // up held: $FE; I/O off: $FF $FF
+    back.ld_a(0xAB).out_a(0x3E).port(0xDC);                              // $FE
+    back.stop();
+    std::copy(back.b.begin(), back.b.end(), rom.begin() + 0x1000);
+    Bench b(rom);
+    b.keys = 0x01;
+    b.run();
+    REQUIRE(b.stopped);
+    CHECK(b.out == bytes({0xFF, 0xFF, 0xAB, 0x42, 0xFE, 0xFF, 0xFF, 0xFE}));
+}
+
+TEST_CASE("Master System: the joypad ports, TH and TR") {
+    Asm p;
+    p.port(0xDC).port(0xDD);                         // controller 1: up, 1, 2; controller 2: down, right, 2
+    p.ld_a(0x55).out_a(0x3F).port(0xDC).port(0xDD);  // TH-A and TH-B outputs at 0; TR inputs
+    p.ld_a(0xA5).out_a(0x3F).port(0xDD);             // ...at 1
+    p.ld_a(0x00).out_a(0x3F).port(0xDC).port(0xDD);  // every pin an output at 0
+    p.ld_a(0xF0).out_a(0x3F).port(0xDC).port(0xDD);  // ...at 1: the buttons on TR don't show
+    p.stop();
+    Bench b(p.b);
+    b.keys = 0x31;   // up, 1, 2
+    b.keys2 = 0x2A;  // down, right, 2
+    b.run();
+    REQUIRE(b.stopped);
+    // $DC: controller 2's down (bit 7) and up, TR-A (2), 1, right, left, down, up.
+    // $DD: TH-B, TH-A, 1, 1 (no reset button), TR-B (controller 2's 2), its 1, right, left.
+    CHECK(b.out == bytes({0x4E, 0xF5, 0x4E, 0x35, 0xF5, 0x4E, 0x35, 0x6E, 0xFD}));
+}
+
+TEST_CASE("Master System: Pause is the NMI, once a press") {
+    Asm p;
+    p.db({0x31, 0xF0, 0xDF}).db({0x18, 0xFE});  // LD SP,$DFF0; JR $
+    while (p.here() < 0x66) p.db({0x00});
+    p.ld_a(0x66).report().db({0xED, 0x45});     // the handler: report, RETN
+    Bench b(p.b);
+    auto run_frames = [&](long n) {
+        long end = b.frames + n;
+        while (b.frames < end) b.tstate();
+    };
+    run_frames(2);
+    CHECK(b.out.empty());
+    b.keys = 0x40;
+    run_frames(3);
+    CHECK(b.out == bytes({0x66}));
+    b.keys = 0;
+    run_frames(2);
+    b.keys = 0x40;
+    run_frames(1);
+    b.keys = 0;
+    run_frames(2);
+    CHECK(b.out == bytes({0x66, 0x66}));
+}

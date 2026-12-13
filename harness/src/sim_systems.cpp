@@ -13,6 +13,7 @@
 #include "Vgb_hdmi_sim.h"
 #include "Vgb_sim.h"
 #include "Vshell_ram_sim.h"
+#include "Vsms_sim.h"
 #include "Vnes_axi_sim.h"
 #include "Vnes_ext_sim.h"
 #include "Vnes_x16_hdmi_sim.h"
@@ -434,5 +435,7 @@ std::unique_ptr<SimLink> make_gb_axi_sim() {
 }
 
 std::unique_ptr<SimLink> make_gb_sim() { return std::make_unique<SimLink>(std::make_unique<Verilated<Vgb_sim>>()); }
+
+std::unique_ptr<SimLink> make_sms_sim() { return std::make_unique<SimLink>(std::make_unique<Verilated<Vsms_sim>>()); }
 
 } // namespace rig

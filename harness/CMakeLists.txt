@@ -2,7 +2,7 @@
 # The harness core: the Link interface, UART models, CRC32 and the tests, which
 # any backend can run. A rig project adds its board backend on top of these.
 add_library(rs_harness STATIC src/a2600.cpp src/echo_test.cpp src/gb.cpp src/ines.cpp src/nes.cpp src/sdram_test.cpp src/shell.cpp
-                             src/shell_test.cpp src/sim_link.cpp)
+                             src/shell_test.cpp src/sim_link.cpp src/sms.cpp)
 target_include_directories(rs_harness PUBLIC include)
 target_compile_features(rs_harness PUBLIC cxx_std_20)
 target_compile_options(rs_harness PRIVATE -Wall -Wextra)
@@ -25,6 +25,8 @@ get_property(gb_id GLOBAL PROPERTY RS_GB_BUILD_ID)
 string(REPLACE "32'h" "0x" gb_id_c ${gb_id})
 get_property(gb_axi_id GLOBAL PROPERTY RS_GB_AXI_BUILD_ID)
 string(REPLACE "32'h" "0x" gb_axi_id_c ${gb_axi_id})
+get_property(sms_id GLOBAL PROPERTY RS_SMS_BUILD_ID)
+string(REPLACE "32'h" "0x" sms_id_c ${sms_id})
 add_library(rs_sim_link STATIC src/sim_systems.cpp)
 set_source_files_properties(src/sim_systems.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 target_link_libraries(rs_sim_link PUBLIC rs_harness)
@@ -101,6 +103,9 @@ rs_verilate(rs_sim_link COMPONENT gb_sdram PREFIX Vgb_console_sim
 # in DDR3 behind the read cache and the AXI bridge (gb_axi), on the AXI memory model.
 rs_verilate(rs_sim_link COMPONENT gb_axi PREFIX Vgb_axi_sim
             PARAMS CLKS_PER_BIT=25 IDLE_CLKS=371250 T_NUM=35 T_DEN=304 BUILD_ID=${gb_axi_id})
+# The Master System at 27 MHz, 18 clocks a bit, T-states at 35/264 of the clock (the console's
+# 3.579545 MHz), with 256 KB of cartridge ROM in block RAM.
+rs_verilate(rs_sim_link COMPONENT sms_sys PREFIX Vsms_sim PARAMS CLKS_PER_BIT=18 BUILD_ID=${sms_id})
 target_include_directories(rs_sim_link PRIVATE ${PROJECT_SOURCE_DIR}/components/memory/sdram/sim
                                                ${PROJECT_SOURCE_DIR}/components/memory/axi-bridge/sim)
 # The build IDs the models and bitstreams report, for runners to check.
@@ -111,11 +116,13 @@ target_compile_definitions(rs_sim_link PUBLIC RS_SHELL_RAM_BUILD_ID=${shell_ram_
                                               RS_NES_BUILD_ID=${nes_id_c}
                                               RS_A2600_BUILD_ID=${a2600_id_c}
                                               RS_GB_BUILD_ID=${gb_id_c}
-                                              RS_GB_AXI_BUILD_ID=${gb_axi_id_c})
+                                              RS_GB_AXI_BUILD_ID=${gb_axi_id_c}
+                                              RS_SMS_BUILD_ID=${sms_id_c})
 
 rs_sim_test(harness_test SOURCES tests/echo_test_test.cpp tests/sim_link_test.cpp tests/shell_test.cpp
                                tests/sdram_test.cpp tests/nes_test.cpp tests/hdmi_test.cpp tests/a2600_test.cpp
-                               tests/a2600_hdmi_test.cpp tests/gb_test.cpp tests/gb_hdmi_test.cpp)
+                               tests/a2600_hdmi_test.cpp tests/gb_test.cpp tests/gb_hdmi_test.cpp
+                               tests/sms_test.cpp)
 target_link_libraries(harness_test PRIVATE rs_sim_link)
 target_include_directories(harness_test PRIVATE ${PROJECT_SOURCE_DIR}/components/video/hdmi/sim)
 target_compile_definitions(harness_test PRIVATE
@@ -140,5 +147,6 @@ target_compile_definitions(harness_test PRIVATE
     RS_GB_AUDIO_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/gb_audio_crc32.txt"
     RS_GB_HDMI_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/gb_hdmi_crc32.txt"
     RS_GB_CGB_STAT_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/gb_cgb_stat_probe.txt"
+    RS_SMS_GOLDEN="${CMAKE_CURRENT_SOURCE_DIR}/golden/sms_frames_crc32.txt"
     RS_TIA_RGB_SV="${PROJECT_SOURCE_DIR}/components/video/tia/rtl/tia_rgb.sv"
     RS_TESTROMS="${RS_TESTROMS}")
