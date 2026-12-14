@@ -33,6 +33,10 @@ module sms_cart_top (
     output logic [5:0]   vid_color,
     output logic         vid_end,
     output logic         ce,
+    output logic         psg_tick,
+    output logic [14:0]  psg_mix,
+    output logic         psg_wr,
+    output logic [112:0] psg_state,
     output logic [15:0]  cpu_pc,
     output logic         cpu_boundary,
     output logic         cpu_halt,
@@ -48,6 +52,7 @@ module sms_cart_top (
         .keys, .keys2, .sdsc_data, .sdsc_valid, .sdsc_stop,
         .frame_end, .pix_we, .pix_x, .pix_y, .pix_color, .lines,
         .vid_we, .vid_x, .vid_y, .vid_color, .vid_end, .ce,
+        .psg_tick, .psg_mix, .psg_wr, .psg_state,
         .cpu_pc, .cpu_boundary, .cpu_halt);
 
     sms_cart u_cart (

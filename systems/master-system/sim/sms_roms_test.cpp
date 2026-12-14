@@ -151,7 +151,31 @@ struct Run {
     long stop_frame = -1;  // ...when the SDSC console's "suspend emulation" came
     bool halted = false;
     std::map<long, Frame> at;  // the frames asked for, by the count of frames ended
+    // At each OUT (n),A to the PSG: "<frame> <T-state> <state>", the T-state the instruction
+    // started at (its write lands 11 later, sms's psg_wr) and the PSG's state then, as MesenCE's Lua shows it
+    // there: the latched register, each tone's reload, timer, output and volume, then the noise's
+    // control, timer, LFSR, its input bit, output and volume.
+    std::vector<std::string> psg;
 };
+
+// The PSG's state from sms_cart_top's psg_state, as MesenCE's Lua shows its own.
+std::string psg_state(const VlWide<4>& w) {
+    auto bits = [&](int lo, int n) {
+        uint64_t v = 0;
+        for (int i = 0; i < n; i++) v |= uint64_t((w[(lo + i) / 32] >> ((lo + i) % 32)) & 1) << i;
+        return static_cast<unsigned>(v);
+    };
+    // {vols 16, nout, lfsr_in, lfsr 16, ntimer 10, ctl 3, out 3, timer 30, reload 30, latch 3}
+    const unsigned latch = bits(0, 3);
+    std::string t = std::to_string(latch);
+    for (int i = 0; i < 3; i++) {
+        t += " " + std::to_string(bits(3 + 10 * i, 10)) + " " + std::to_string(bits(33 + 10 * i, 10)) + " " +
+             std::to_string(bits(63 + i, 1)) + " " + std::to_string(bits(97 + 4 * i, 4));
+    }
+    t += " " + std::to_string(bits(66, 3)) + " " + std::to_string(bits(69, 10)) + " " + std::to_string(bits(79, 16)) +
+         " " + std::to_string(bits(95, 1)) + " " + std::to_string(bits(96, 1)) + " " + std::to_string(bits(109, 4));
+    return t;
+}
 
 // Runs from power-up until `limit` frames have ended (or, `zex`, the SDSC console's "suspend
 // emulation"), with the input script, keeping the frames `want` asks for.
@@ -201,6 +225,9 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
     f.pixels.assign(256 * 240, 0);
     size_t next_key = 0;
     bool phase = false;
+    long tstates = 0;
+    struct Snap { long t; VlWide<4> w; };
+    std::vector<Snap> ring(16);  // the PSG's state after each of the last 16 T-states
     while (r.frames < limit) {
         while (next_key < input.size() && input[next_key].first <= r.frames) m->keys = input[next_key++].second;
         m->ce_m = !phase;
@@ -218,7 +245,15 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
         bool stop = m->sdsc_stop;
         bool fe = m->frame_end;
         int lines = m->lines;
+        bool psg_wr = m->psg_wr;
+        bool ce = m->ce;
+        if (ce) tstates++;
+        if (psg_wr) {
+            const Snap& at = ring[(tstates - 11) & 15];
+            r.psg.push_back(std::to_string(r.frames) + " " + std::to_string(at.t) + " " + psg_state(at.w));
+        }
         clock();
+        if (ce) ring[tstates & 15] = {tstates, m->psg_state};
         if (fe) {
             r.frames++;
             if (want.count(r.frames)) {
@@ -362,4 +397,16 @@ TEST_CASE("Master System: ZEXDOC and ZEXALL match MesenCE's results") {
         std::printf("%s: %ld frames%s, %zu bytes of text\n", g.id.c_str(), r.frames,
                     r.stop_frame >= 0 ? " (done)" : "", r.sdsc.size());
     }
+}
+
+TEST_CASE("Master System: the PSG's state after each write (RS_SMS_PSG_ROM, exploratory)") {
+    const char* rom = std::getenv("RS_SMS_PSG_ROM");
+    const char* out = std::getenv("RS_SMS_PSG_OUT");
+    if (!rom || !out) SKIP("set RS_SMS_PSG_ROM and RS_SMS_PSG_OUT");
+    std::ifstream f(rom, std::ios::binary);
+    std::vector<uint8_t> image((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    Run r = run(image, 30, false, false);
+    std::ofstream o(out);
+    for (const auto& l : r.psg) o << l << "\n";
+    CHECK(!r.psg.empty());
 }

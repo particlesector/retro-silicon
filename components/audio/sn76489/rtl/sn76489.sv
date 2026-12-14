@@ -8,7 +8,7 @@
 // channel to the left and right outputs.
 //
 // Timing (README): the chip counts at the CPU clock over 16, one `tick` every
-// 16 `ce`; a tone counter reloads and its output flips when it counts to 0
+// 16 `ce`, the first at the (17 + TICK_PHASE)th after reset, as MesenCE's; a tone counter reloads and its output flips when it counts to 0
 // (or is 0), so a period of 2 x N ticks. The noise counter does the same at
 // $10, $20 or $40, or tone 2's value, and the shift register steps on every
 // other reload. A write after a tick in the same `ce` lands after it.
@@ -40,6 +40,7 @@ module sn76489 #(
     output logic [7:0]  dbg_pan
 );
     logic [3:0]  div;            // ce since the last tick
+    logic        armed;          // a whole 16 ce have passed since reset: the first tick is the 17th
     logic [2:0]  latch;          // the register the last latch byte chose: {channel, volume}
     logic [2:0][9:0] reload;     // packed: GowinSynthesis makes unpacked arrays RAM
     logic [2:0][9:0] timer;
@@ -52,7 +53,7 @@ module sn76489 #(
     logic        nout;
     logic [7:0]  pan;
 
-    assign tick = ce && div == 4'(TICK_PHASE);
+    assign tick = ce && div == 4'(TICK_PHASE) && armed;
     wire [2:0] r = wdata[7] ? wdata[6:4] : latch;  // the register a write goes to
 
     // The noise counter's reload: a fixed rate, or tone 2's value
@@ -68,6 +69,7 @@ module sn76489 #(
     always_ff @(posedge clk)
         if (rst) begin
             div     <= '0;
+            armed   <= 1'b0;
             latch   <= '0;
             out     <= '0;
             ctl     <= '0;
@@ -81,6 +83,7 @@ module sn76489 #(
             vol     <= 16'hFFFF;
         end else if (ce) begin
             div <= div + 4'd1;
+            if (div == 4'(TICK_PHASE)) armed <= 1'b1;
             if (tick) begin
                 for (int i = 0; i < 3; i++)
                     if (timer[i] <= 10'd1) begin

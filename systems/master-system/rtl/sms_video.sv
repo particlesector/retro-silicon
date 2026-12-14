@@ -5,7 +5,8 @@
 // system's clock to the pixel clock, three times its size, 768 x 720 in the
 // middle of the display; each 2-bit channel of the VDP's 6-bit colours is
 // spread over 8 bits (0, $55, $AA, $FF); video/hdmi times and encodes it, as
-// HDMI with audio (no samples until the PSG comes, at S5 of the roadmap).
+// HDMI with audio: the PSG's 48 kHz samples (`a_*`, on the system's clock)
+// cross to the pixel clock with a toggle, as gb_video's do.
 //
 // The system keeps pace with the display: it waits at the window's last
 // line's end (`waiting`) until `req`, at the start of display line REQ_Y.
@@ -37,6 +38,9 @@ module sms_video #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [7:0]  pix_y,  // the scaler takes the line mod 32
     /* verilator lint_on UNUSEDSIGNAL */
+    input  logic        a_valid,  // a sample pair, left and right, signed
+    input  logic [15:0] a_l,
+    input  logic [15:0] a_r,
     input  logic        waiting,
     output logic        req,
     input  logic        cap_t,
@@ -84,9 +88,31 @@ module sms_video #(
         on_q <= son;
     end
 
+    // ---- Sound: each pair crosses to pclk with a toggle, held until the next ----
+    logic [31:0] a_hold, a_p;
+    logic        a_t, a_seen, a_last, a_new;
+    always_ff @(posedge clk)
+        if (rst)
+            a_t <= 1'b0;
+        else if (a_valid) begin
+            a_hold <= {a_r, a_l};
+            a_t    <= !a_t;
+        end
+    cdc_sync u_at (.clk(pclk), .d(a_t), .q(a_seen));
+    always_ff @(posedge pclk) begin
+        a_last <= a_seen;
+        a_new  <= a_seen != a_last;
+        if (a_seen != a_last)
+            a_p <= a_hold;
+        if (prst) begin
+            a_last <= a_seen;
+            a_new  <= 1'b0;
+        end
+    end
+
     hdmi #(.LATENCY(LATENCY), .AUDIO(1'b1)) u_hdmi (
         .clk(pclk), .rst(prst), .x(hx), .y(hy), .act(hact), .frame(hframe), .line(hline),
-        .rgb(on_q ? rgb : 24'h000000), .aud_valid(1'b0), .aud_l(16'd0), .aud_r(16'd0),
+        .rgb(on_q ? rgb : 24'h000000), .aud_valid(a_new), .aud_l(a_p[15:0]), .aud_r(a_p[31:16]),
         .tmds0, .tmds1, .tmds2, .packet);
 
     // ---- Frame CRC (nes_video's) ----
