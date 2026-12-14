@@ -1,0 +1,22 @@
+CAPI=2:
+# SPDX-License-Identifier: Apache-2.0
+name: retro-silicon:audio:sn76489:0.1.0
+description: The SN76489 sound generator as Sega built it into the Master System's and Game Gear's VDP - three tone channels, the noise channel with Sega's 16-bit shift register, the attenuators and the Game Gear's stereo register
+
+filesets:
+  rtl:
+    files:
+      - rtl/sn76489.sv
+    file_type: systemVerilogSource
+
+targets:
+  default: &default
+    filesets: [rtl]
+    toplevel: sn76489
+  lint:
+    <<: *default
+    default_tool: verilator
+    tools:
+      verilator:
+        mode: lint-only
+        verilator_options: [-Wall]
