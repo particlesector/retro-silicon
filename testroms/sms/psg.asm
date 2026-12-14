@@ -6,8 +6,9 @@
 ;
 ; Each table entry is a byte for port $7F and a wait after it, in units of
 ; about 85 T-states (5 PSG ticks); 0 writes the next byte at once, inside
-; the same tick. Then the ports' mirrors ($7E, $40) and a last write, whose
-; state check covers the one before it. The display stays off.
+; the same tick. Then the ports' mirrors ($7E, $40), the other instructions
+; that write a port (OUT (C),r, OUT (C),0, OUTI, OTIR), and a last write,
+; whose state check covers the one before it. The display stays off.
 
 .MEMORYMAP
 DEFAULTSLOT 0
@@ -60,10 +61,31 @@ done:
     ld b, 200
 pause:
     djnz pause
+    ; The other instructions that write a port: OUT (C),r, OUT (C),0 (an NMOS Z80 writes 0: a
+    ; data byte of 0 to the latched register, tone 2's high bits), OUTI and OTIR
+    ld c, $7F
+    ld d, $9A           ; tone 0 at -20 dB
+    out (c), d
+    ld e, $C9           ; tone 2's low bits 9
+    out (c), e
+    .db $ED, $71        ; out (c),0
+    ld hl, burst
+    outi
+    outi
+    ld b, burst_end - burst - 2
+    otir
+    ld b, 200
+pause2:
+    djnz pause2
     ld a, $9F           ; the last write: its check covers the state before it
     out ($7F), a
 forever:
     jr forever
+
+; For OUTI and OTIR: tone 1 at $155, full volume, then the noise white at rate 2, -4 dB
+burst:
+    .db $A5, $15, $B0, $E6, $F2
+burst_end:
 
 ; byte, wait
 table:

@@ -1,0 +1,12 @@
+# The sound's CRC-32 at each frame-checked ROM's golden frame, from the sim: id, the frame, the CRC
+# of the PSG's mix at each of its ticks since reset (sms_sys's register 30). Written by
+# systems/master-system's sms_roms_test (RS_SMS_AUDIO_OUT); the boards must give the same.
+rs-psg 30 0x37976769
+suite-menu 300 0x16db36a4
+suite-sysinfo 460 0x32d5e470
+vdptest-cycles 522 0xf3c6f493
+vdptest-data 259 0x81a672ca
+vdptest-hcounter 560 0x305dc789
+vdptest-misc 387 0x299a4e21
+vdptest-sprites 446 0x992c7d93
+vdptest-xscroll 484 0x35a714fd
