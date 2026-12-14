@@ -137,7 +137,7 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 
 It stops between master ticks, so stopping and starting leave it exactly as if it had run on.
 
-- **ROM outside (`ROM_EXT`):** a ROM byte is fetched as its address comes, while the CPU drives any address in the cartridge's slot below `$C000`, and held. The master tick that makes the CPU's T-state ending a read strobe there waits (`clock_enable`'s hold) until the byte has been there a clock. The address comes a T-state before the strobe, so a fetch has two T-states, about 26 clocks at the boards' rates against an SDRAM read's 8 or so: only a refresh in the way costs time. Register `54` counts the clocks waited. The shell's accesses to the ROM take the port between fetches. `sms_sdram` puts it in an SDRAM (`memory/sdram`), 4 MB of room, as `gb_sdram` does.
+- **ROM outside (`ROM_EXT`):** a ROM byte is fetched as its address comes, while the CPU drives any address in the cartridge's slot below `$C000`, and held. The master tick that makes the CPU's T-state ending a read strobe there waits (`clock_enable`'s hold) until the byte has been there a clock. The address comes a T-state before the strobe, so a fetch has two T-states, about 26 clocks at the boards' rates against an SDRAM read's 8 or so: only a refresh in the way costs time. Register `54` counts the clocks waited. The shell's accesses to the ROM take the port between fetches. `sms_sdram` puts it in an SDRAM (`memory/sdram`), 4 MB of room, as `gb_sdram` does; `sms_axi` behind an AXI slave, through a read cache (`memory/cache`, fetching the next line after a miss) and `memory/axi-bridge`, as `gb_axi` does: the PYNQ-Z2's DDR3 through HP0.
 - **HDMI (`VIDEO`):** `sms_video` shows the VDP's display window at 720p through `video/line-scaler`: three times its size, 768 × 720 in the middle, each 2-bit channel spread over 8 bits ($00, $55, $AA, $FF), as HDMI with audio (no samples until the PSG). With register `34`'s bit 0 the system keeps pace with the display: it waits at each window's end until the display's request at line 670, so each display frame shows one window whole. Keeping pace, a frame limit stops the system at that frame's window's end, where it would wait, so the display frame showing it is drawn whole. The boards run the master clock 1.7% fast (4/17 of the Tang Nano 20K's 46.40625 MHz, 5/17 of the Tang Console 138K's 37.1875 MHz: the same fraction of each board's pixel clock), so a frame of 179,208 ticks takes 98.5% of a display frame; at the console's rate it would take 100.1% and miss every request.
 
 | Shell address | Holds |
@@ -188,7 +188,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
   - **ZEXDOC and ZEXALL:** their text in cartridge RAM must match what the SDSC console printed, end with "Tests complete", and have no " expected " (a test's CRC differing). They must also finish within twice MesenCE's frames.
   - The full runs take about 2.5 and 3 hours (267,420 and 316,800 frames). By default each ROM runs to frame 3,000 instead, about 35 of its 67 tests, and the text so far must show none failing.
   - `RS_SMS_LONG=1` runs them to the end.
-- **`harness_test`'s `sms_sys` cases:** ZEXDOC's first 200 frames and VDP Test's first page through the shell, as a board runs them. Also checks the ROM room's limit.
+- **`harness_test`'s `sms_sys` cases:** ZEXDOC's first 200 frames and VDP Test's first page through the shell, as a board runs them, on the bare system and on the PYNQ-Z2's build (`make_sms_axi_sim`: `sms_axi` on the AXI memory model). Also checks the ROM room's limit.
 - **`harness_test`'s Master System HDMI cases**, on the Tang Nano 20K's build (`make_sms_hdmi_sim`: `sms_sdram` and the SDRAM model) and the Tang Console 138K's (`make_sms_console_sim`: its SDRAM module, the system clock half the pixel clock), each the same: a receiver decodes VDP Test's first page from the TMDS symbols, keeping pace, and reads its picture back three times its size, with MesenCE's CRC, the border plain, 720p's timing, and the video CRC of `harness/golden/sms_hdmi_crc32.txt`; ZEXDOC's first 100 frames with the ROM in the SDRAM, waiting on it under 5% of the time; and a frame taking at most 98.6% of a display frame.
 
 ## Status
@@ -197,7 +197,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
 - **ZEXDOC and ZEXALL:** both passed to the end in `sms_roms_test` with `RS_SMS_LONG=1` before the VDP (S2): ZEXDOC suspends the SDSC console at frame 267,421 and ZEXALL at 316,798; MesenCE's results come at 267,420 and 316,800, which its check (every 60 frames) rounds up. The two runs took 3 h 45 min together on two threads. They now run with the VDP's frames and interrupts.
 - **Still to come:**
   - the PSG (S5);
-  - the PYNQ-Z2 (S4);
+  - the HDMI capture on each board (S4);
   - the other mappers (Codemasters and the Korean ones), as games on hand need them;
   - the Game Gear (S7).
 

@@ -3,8 +3,10 @@
 // first 200 frames print its header and first tests to the SDSC console and cartridge RAM alike,
 // none failing; and FluBBa's VDPTest's first page, after its input script's presses, is MesenCE's
 // frame. systems/master-system's sms_roms_test runs ZEXDOC and ZEXALL (to the end with RS_SMS_LONG=1)
-// and every frame check on the bare system. Skipped when the ROMs aren't fetched (testroms/fetch.py).
+// and every frame check on the bare system. Both again on the PYNQ-Z2's build, the ROM behind AXI
+// (make_sms_axi_sim). Skipped when the ROMs aren't fetched (testroms/fetch.py).
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -26,6 +28,8 @@ std::vector<uint8_t> read_file(const std::string& path) {
 } // namespace
 
 TEST_CASE("sms_sys: ZEXDOC's first tests through the shell") {
+    const bool axi = GENERATE(false, true);  // the bare system, then the PYNQ-Z2's build
+    INFO((axi ? "sms_axi, the ROM behind AXI" : "sms_sys"));
     const char* env = std::getenv("RS_TESTROMS");
     const std::string roms = env ? env : RS_TESTROMS;
     const auto golden = rig::sms::load_golden(RS_SMS_GOLDEN);
@@ -33,14 +37,17 @@ TEST_CASE("sms_sys: ZEXDOC's first tests through the shell") {
     REQUIRE(g != golden.end());
     const auto rom = read_file(roms + "/" + g->path);
     if (rom.empty()) SKIP("no " << roms << "/" << g->path);
-    auto link = rig::make_sms_sim();
-    auto r = rig::sms::zex_test(*link, *g, rom, 200, RS_SMS_BUILD_ID);
+    auto link = axi ? rig::make_sms_axi_sim() : rig::make_sms_sim();
+    const uint32_t id = axi ? RS_SMS_AXI_BUILD_ID : RS_SMS_BUILD_ID;
+    auto r = rig::sms::zex_test(*link, *g, rom, 200, id);
     INFO(r.detail << " (" << r.notes << ")");
     CHECK(r.passed);
     CHECK(r.notes.find(" 0 bytes") == std::string::npos);
 }
 
 TEST_CASE("sms_sys: VDPTest's first page through the shell") {
+    const bool axi = GENERATE(false, true);  // the bare system, then the PYNQ-Z2's build
+    INFO((axi ? "sms_axi, the ROM behind AXI" : "sms_sys"));
     const char* env = std::getenv("RS_TESTROMS");
     const std::string roms = env ? env : RS_TESTROMS;
     const auto golden = rig::sms::load_golden(RS_SMS_GOLDEN);
@@ -49,8 +56,9 @@ TEST_CASE("sms_sys: VDPTest's first page through the shell") {
     REQUIRE(!g->input.empty());
     const auto rom = read_file(roms + "/" + g->path);
     if (rom.empty()) SKIP("no " << roms << "/" << g->path);
-    auto link = rig::make_sms_sim();
-    auto r = rig::sms::frame_test(*link, *g, rom, RS_SMS_BUILD_ID);
+    auto link = axi ? rig::make_sms_axi_sim() : rig::make_sms_sim();
+    const uint32_t id = axi ? RS_SMS_AXI_BUILD_ID : RS_SMS_BUILD_ID;
+    auto r = rig::sms::frame_test(*link, *g, rom, id);
     INFO(r.detail << " (" << r.notes << ")");
     CHECK(r.passed);
     CHECK(r.crc32 == g->crc);

@@ -13,6 +13,7 @@
 #include "Vgb_hdmi_sim.h"
 #include "Vgb_sim.h"
 #include "Vshell_ram_sim.h"
+#include "Vsms_axi_sim.h"
 #include "Vsms_console_sim.h"
 #include "Vsms_hdmi_sim.h"
 #include "Vsms_sim.h"
@@ -452,6 +453,10 @@ std::unique_ptr<SimLink> make_sms_hdmi_sim(std::function<void(uint32_t)> on_symb
 
 std::unique_ptr<SimLink> make_sms_console_sim(std::function<void(uint32_t)> on_symbol) {
     return std::make_unique<SimLink>(std::make_unique<SmsConsoleHdmi>(std::move(on_symbol)), 25, 64, kNesX16ClockHz);
+}
+
+std::unique_ptr<SimLink> make_sms_axi_sim() {
+    return std::make_unique<SimLink>(std::make_unique<WithAxiMemory<Vsms_axi_sim>>(), 25, 64, 37'125'000);
 }
 
 } // namespace rig
