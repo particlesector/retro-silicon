@@ -102,11 +102,21 @@ module sms_vdp #(
     logic [7:0]  vb_wdata;
     logic [15:0] vb_q;
     logic        vb_hi;           // the byte port B's read takes: odd
+    // Port B is write-first: a byte written gives itself, as the Game Boy's video RAM's CPU port
+    // does. GowinSynthesis can't build a read-before-write port into the GW5A's dual-port block RAM
+    // (PA2122). A data-port read on the clock a pending write lands then takes the new byte.
     always_ff @(posedge clk) begin
         va_q <= {vram_o[va_addr], vram_e[va_addr]};
-        if (vb_we_e) vram_e[vb_addr] <= vb_wdata;
-        if (vb_we_o) vram_o[vb_addr] <= vb_wdata;
-        vb_q <= {vram_o[vb_addr], vram_e[vb_addr]};
+        if (vb_we_e) begin
+            vram_e[vb_addr] <= vb_wdata;
+            vb_q[7:0]       <= vb_wdata;
+        end else
+            vb_q[7:0] <= vram_e[vb_addr];
+        if (vb_we_o) begin
+            vram_o[vb_addr] <= vb_wdata;
+            vb_q[15:8]      <= vb_wdata;
+        end else
+            vb_q[15:8] <= vram_o[vb_addr];
     end
     wire [7:0] vb_byte = vb_hi ? vb_q[15:8] : vb_q[7:0];
     wire [7:0] buf_now = buf_ld ? vb_byte : buffer;

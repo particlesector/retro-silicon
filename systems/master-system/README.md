@@ -60,7 +60,7 @@ Every bit is active low: 0 means pressed (1: is controller 1, 2: is controller 2
 The 315-5246 in its Master System mode (mode 4), dot by dot, after MesenCE's model of it:
 
 - **The line:** 342 dots, 262 lines (NTSC). The picture is 256 pixels by 192, 224 or 240 lines (M1, M3 with M2). The V counter reads as the chip's, jumping back at $DA (192 lines) or $EA (224); the H counter, latched on TH, is the dot count halved with its jump from $93 to $E9.
-- **VRAM:** 16 KB in two 8K × 8 banks, even and odd bytes, so the fetches read a 16-bit word at a time on one port (A). The other (B) serves the CPU's slots, its data-port reads and the clear after a reset.
+- **VRAM:** 16 KB in two 8K × 8 banks, even and odd bytes, so the fetches read a 16-bit word at a time on one port (A). The other (B) serves the CPU's slots, its data-port reads and the clear after a reset; it is write-first (a byte written reads back on that clock), as GowinSynthesis can't build a read-before-write port into the GW5A's block RAM.
 - **The fetches**, in each active line's dots, as MesenCE has them: a name-table word, two sprite evaluations, and a tile's 4 bit planes in each 8 dots; 8 sprites' X, tile and bit planes from dot 264; the next line's evaluation from dot 326. The CPU's slot is any other even dot. In vertical blanking, or with the display off, the evaluation and the slots take turns every 2 dots until dot 256, and every even dot after that is a slot.
 - **The CPU's accesses:** a data port write, and the read that setting an address for reading starts, wait for the next slot; a CRAM write lands in one too. A data port read returns the buffer and refills it at once, as MesenCE does.
 - **The picture:** the background with fine and coarse scroll, the locks of the top 2 rows' horizontal scroll and the right 8 columns' vertical scroll, the left column's mask, tile priority, and up to 8 sprites a line (8 × 8 or 8 × 16, zoomed or not, shifted left 8), the 9th setting the overflow flag.
@@ -138,7 +138,7 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 It stops between master ticks, so stopping and starting leave it exactly as if it had run on.
 
 - **ROM outside (`ROM_EXT`):** a ROM byte is fetched as its address comes, while the CPU drives any address in the cartridge's slot below `$C000`, and held. The master tick that makes the CPU's T-state ending a read strobe there waits (`clock_enable`'s hold) until the byte has been there a clock. The address comes a T-state before the strobe, so a fetch has two T-states, about 26 clocks at the boards' rates against an SDRAM read's 8 or so: only a refresh in the way costs time. Register `54` counts the clocks waited. The shell's accesses to the ROM take the port between fetches. `sms_sdram` puts it in an SDRAM (`memory/sdram`), 4 MB of room, as `gb_sdram` does.
-- **HDMI (`VIDEO`):** `sms_video` shows the VDP's display window at 720p through `video/line-scaler`: three times its size, 768 × 720 in the middle, each 2-bit channel spread over 8 bits ($00, $55, $AA, $FF), as HDMI with audio (no samples until the PSG). With register `34`'s bit 0 the system keeps pace with the display: it waits at each window's end until the display's request at line 670, so each display frame shows one window whole. Keeping pace, a frame limit stops the system at that frame's window's end, where it would wait, so the display frame showing it is drawn whole. The boards run the master clock 1.7% fast (4/17 of the Tang Nano 20K's 46.40625 MHz), so a frame of 179,208 ticks takes 98.5% of a display frame; at the console's rate it would take 100.1% and miss every request.
+- **HDMI (`VIDEO`):** `sms_video` shows the VDP's display window at 720p through `video/line-scaler`: three times its size, 768 × 720 in the middle, each 2-bit channel spread over 8 bits ($00, $55, $AA, $FF), as HDMI with audio (no samples until the PSG). With register `34`'s bit 0 the system keeps pace with the display: it waits at each window's end until the display's request at line 670, so each display frame shows one window whole. Keeping pace, a frame limit stops the system at that frame's window's end, where it would wait, so the display frame showing it is drawn whole. The boards run the master clock 1.7% fast (4/17 of the Tang Nano 20K's 46.40625 MHz, 5/17 of the Tang Console 138K's 37.1875 MHz: the same fraction of each board's pixel clock), so a frame of 179,208 ticks takes 98.5% of a display frame; at the console's rate it would take 100.1% and miss every request.
 
 | Shell address | Holds |
 | --- | --- |
@@ -189,7 +189,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
   - The full runs take about 2.5 and 3 hours (267,420 and 316,800 frames). By default each ROM runs to frame 3,000 instead, about 35 of its 67 tests, and the text so far must show none failing.
   - `RS_SMS_LONG=1` runs them to the end.
 - **`harness_test`'s `sms_sys` cases:** ZEXDOC's first 200 frames and VDP Test's first page through the shell, as a board runs them. Also checks the ROM room's limit.
-- **`harness_test`'s Master System HDMI cases**, on the Tang Nano 20K's build (`make_sms_hdmi_sim`: `sms_sdram` and the SDRAM model): a receiver decodes VDP Test's first page from the TMDS symbols, keeping pace, and reads its picture back three times its size, with MesenCE's CRC, the border plain, 720p's timing, and the video CRC of `harness/golden/sms_hdmi_crc32.txt`; ZEXDOC's first 100 frames with the ROM in the SDRAM, waiting on it under 5% of the time; and a frame taking at most 98.6% of a display frame.
+- **`harness_test`'s Master System HDMI cases**, on the Tang Nano 20K's build (`make_sms_hdmi_sim`: `sms_sdram` and the SDRAM model) and the Tang Console 138K's (`make_sms_console_sim`: its SDRAM module, the system clock half the pixel clock), each the same: a receiver decodes VDP Test's first page from the TMDS symbols, keeping pace, and reads its picture back three times its size, with MesenCE's CRC, the border plain, 720p's timing, and the video CRC of `harness/golden/sms_hdmi_crc32.txt`; ZEXDOC's first 100 frames with the ROM in the SDRAM, waiting on it under 5% of the time; and a frame taking at most 98.6% of a display frame.
 
 ## Status
 
@@ -197,7 +197,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
 - **ZEXDOC and ZEXALL:** both passed to the end in `sms_roms_test` with `RS_SMS_LONG=1` before the VDP (S2): ZEXDOC suspends the SDSC console at frame 267,421 and ZEXALL at 316,798; MesenCE's results come at 267,420 and 316,800, which its check (every 60 frames) rounds up. The two runs took 3 h 45 min together on two threads. They now run with the VDP's frames and interrupts.
 - **Still to come:**
   - the PSG (S5);
-  - the Tang Console 138K and the PYNQ-Z2 (S4);
+  - the PYNQ-Z2 (S4);
   - the other mappers (Codemasters and the Korean ones), as games on hand need them;
   - the Game Gear (S7).
 

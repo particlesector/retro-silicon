@@ -11,6 +11,8 @@ rs_component(console_a2600_top RTL rtl/a2600_top.sv DEPENDS a2600_sys tmds_phy T
              LINT ${PROJECT_SOURCE_DIR}/boards/gowin/lint/gowin_prims.sv)
 rs_component(console_gb_top RTL rtl/gb_top.sv DEPENDS gb_sdram tmds_phy TOPS gb_top
              LINT ${PROJECT_SOURCE_DIR}/boards/gowin/lint/gowin_prims.sv)
+rs_component(console_sms_top RTL rtl/sms_top.sv DEPENDS sms_sdram tmds_phy TOPS sms_top
+             LINT ${PROJECT_SOURCE_DIR}/boards/gowin/lint/gowin_prims.sv)
 
 if(NOT RS_BITSTREAMS OR NOT DEFINED ENV{RS_GOWIN_EDA})
     return()
@@ -50,5 +52,12 @@ rs_board_bitstream(console_a2600 BUILD ${build} VENDOR gowin-eda COMPONENT conso
 get_property(gb_id GLOBAL PROPERTY RS_GB_BUILD_ID)
 rs_board_bitstream(console_gb BUILD ${build} VENDOR gowin-eda COMPONENT console_gb_top TOP gb_top CST nes.cst
                    PARAMS BUILD_ID=${gb_id}
+                   SDC nes.sdc
+                   OPTIONS timing_driven=1 place_option=2 route_option=2)
+# The Master System (rtl/sms_top.sv): its cartridge's ROM in the SDRAM module (sms_sdram), on the
+# NES's clocks (nes.sdc) and pins.
+get_property(sms_id GLOBAL PROPERTY RS_SMS_BUILD_ID)
+rs_board_bitstream(console_sms BUILD ${build} VENDOR gowin-eda COMPONENT console_sms_top TOP sms_top CST nes.cst
+                   PARAMS BUILD_ID=${sms_id}
                    SDC nes.sdc
                    OPTIONS timing_driven=1 place_option=2 route_option=2)

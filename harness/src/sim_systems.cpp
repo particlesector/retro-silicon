@@ -13,6 +13,7 @@
 #include "Vgb_hdmi_sim.h"
 #include "Vgb_sim.h"
 #include "Vshell_ram_sim.h"
+#include "Vsms_console_sim.h"
 #include "Vsms_hdmi_sim.h"
 #include "Vsms_sim.h"
 #include "Vnes_axi_sim.h"
@@ -421,6 +422,8 @@ using GbHdmi = NesHdmiT<Vgb_hdmi_sim>;
 using SmsHdmi = NesHdmiT<Vsms_hdmi_sim>;
 // ...and on the Tang Console 138K's, the ROM in its SDRAM module: X16HdmiT's.
 using GbConsoleHdmi = X16HdmiT<Vgb_console_sim>;
+// ...and the Master System's.
+using SmsConsoleHdmi = X16HdmiT<Vsms_console_sim>;
 
 } // namespace
 
@@ -444,6 +447,11 @@ std::unique_ptr<SimLink> make_sms_sim() { return std::make_unique<SimLink>(std::
 std::unique_ptr<SimLink> make_sms_hdmi_sim(std::function<void(uint32_t)> on_symbol) {
     return std::make_unique<SimLink>(std::make_unique<SmsHdmi>(std::move(on_symbol)), kNesHdmiClksPerBit, 64,
                                      kNesHdmiClockHz);
+}
+
+
+std::unique_ptr<SimLink> make_sms_console_sim(std::function<void(uint32_t)> on_symbol) {
+    return std::make_unique<SimLink>(std::make_unique<SmsConsoleHdmi>(std::move(on_symbol)), 25, 64, kNesX16ClockHz);
 }
 
 } // namespace rig
