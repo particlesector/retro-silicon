@@ -15,6 +15,8 @@ rs_component(pynq_a2600_top RTL rtl/pynq_a2600_top.sv DEPENDS a2600_sys tmds_phy
              LINT ${PROJECT_SOURCE_DIR}/boards/xilinx/lint/xilinx_prims.sv)
 rs_component(pynq_gb_top RTL rtl/pynq_gb_top.sv DEPENDS gb_axi ps7_hp0 tmds_phy_xc7
              LINT ${PROJECT_SOURCE_DIR}/boards/xilinx/lint/xilinx_prims.sv)
+rs_component(pynq_sms_top RTL rtl/pynq_sms_top.sv DEPENDS sms_axi ps7_hp0 tmds_phy_xc7
+             LINT ${PROJECT_SOURCE_DIR}/boards/xilinx/lint/xilinx_prims.sv)
 add_subdirectory(../xilinx/sim xilinx_sim)
 
 if(NOT RS_BITSTREAMS OR NOT RS_NEXTPNR_XILINX)
@@ -46,3 +48,8 @@ rs_board_bitstream(pynq_a2600 BUILD ${build} VENDOR xilinx COMPONENT pynq_a2600_
 get_property(gb_axi_id GLOBAL PROPERTY RS_GB_AXI_BUILD_ID)
 rs_board_bitstream(pynq_gb BUILD ${build} VENDOR xilinx COMPONENT pynq_gb_top CST nes.xdc
                    PARAMS BUILD_ID=${gb_axi_id})
+# The Master System on the same clocks and pins, its cartridge's ROM in the DDR3 (sms_axi): rig-run
+# sets that up over JTAG first.
+get_property(sms_axi_id GLOBAL PROPERTY RS_SMS_AXI_BUILD_ID)
+rs_board_bitstream(pynq_sms BUILD ${build} VENDOR xilinx COMPONENT pynq_sms_top CST nes.xdc
+                   PARAMS BUILD_ID=${sms_axi_id})
