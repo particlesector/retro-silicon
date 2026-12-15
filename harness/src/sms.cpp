@@ -89,6 +89,7 @@ uint32_t Console::cycles() { return get32(kCycles); }
 uint32_t Console::frame_crc() { return get32(kFrameCrc); }
 int Console::frame_lines() { return static_cast<int>(get32(kFrameLines) & 0x1FF); }
 uint32_t Console::sound_crc() { return get32(kSoundCrc); }
+std::pair<uint32_t, uint32_t> Console::pcm() { return {get32(kPcmCrc), get32(kPcmCount)}; }
 void Console::run_to_frame(uint32_t n) {
     stop_frame(n);
     run();

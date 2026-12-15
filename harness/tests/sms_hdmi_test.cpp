@@ -190,6 +190,20 @@ void receiver_check(const Maker& make) {
     INFO("video CRC 0x" << std::hex << res.crc32);
     REQUIRE(golden.count("vdptest-data"));
     CHECK(res.crc32 == golden.at("vdptest-data"));
+    // The sound: every sample pair sms_sys sent, in order, at 48 kHz.
+    rig::shell::Client client(*link);
+    rig::sms::Console sms(client);
+    auto [pcm_crc, pcm_n] = sms.pcm();
+    CHECK(rx.dec.n == 6144);
+    CHECK(pcm_n > 800 * (r->g.frames - 2));
+    REQUIRE(rx.dec.samples.size() == pcm_n);
+    rig::Crc32 c;
+    for (auto [l, rr] : rx.dec.samples) {
+        const uint16_t ul = static_cast<uint16_t>(l), ur = static_cast<uint16_t>(rr);
+        c.update(std::vector<uint8_t>{static_cast<uint8_t>(ul), static_cast<uint8_t>(ul >> 8),
+                                      static_cast<uint8_t>(ur), static_cast<uint8_t>(ur >> 8)});
+    }
+    CHECK(c.value() == pcm_crc);
 }
 
 void zexdoc_check(const Maker& make) {

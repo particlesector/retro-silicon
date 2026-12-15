@@ -82,6 +82,9 @@ public:
     uint32_t frame_crc();
     int frame_lines();
     uint32_t sound_crc();
+    // With VIDEO: the CRC-32 of the sample pairs sent to HDMI (each 16-bit, left then right, low byte
+    // first) and their count since reset.
+    std::pair<uint32_t, uint32_t> pcm();
     // Runs on to `frames` frames ended and waits there (the system stays stopped at the limit).
     void run_to_frame(uint32_t frames);
     uint32_t cycles();

@@ -1,8 +1,8 @@
 # Master System
 
-The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM.
+The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM.
 
-Module `sms`. **In progress** (S3 of the rig's Master System roadmap). The PSG (S5) isn't here yet: its port ignores writes. ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM. FluBBa's SMS VDP Test and sverx's SMS Test Suite give MesenCE's frames (below).
+Module `sms`. **In progress** (S5 of the rig's Master System roadmap). ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM. FluBBa's SMS VDP Test and sverx's SMS Test Suite give MesenCE's frames, and the PSG has MesenCE's state at every write of our own PSG test ROM (below).
 
 ## Timing
 
@@ -38,7 +38,7 @@ The export console's I/O chip decodes only A7, A6 and A0:
 | 1 0 | the VDP's data port ($BE) | the VDP's control port ($BF) |
 | 1 1 | read: joypad port A ($DC) | read: joypad port B ($DD) |
 
-The PSG comes in S5; until then its writes do nothing.
+A write to the PSG lands a T-state after the Z80's write strobe, at the end of the I/O cycle, where MesenCE's lands: our Z80 writes a port at the end of T3, as the chip does, and MesenCE counts the cycle's 4 T-states first. Which T-state the real PSG takes a write on isn't known. The PSG counts every 16 T-states, its first tick 16 after reset, as MesenCE's.
 
 - **Port $3E, memory control.** These bits are used: 6 turns the cartridge's slot off, 4 turns work RAM off, and 2 turns the joypad ports off (they then read $FF). A BIOS hands over with $AB: the cartridge, work RAM and I/O on, with the BIOS, card and expansion slots off. That is the state from reset here, with no BIOS, card or expansion slot.
 - **Port $3F, I/O control.** Bits 0-3 make TR-A, TH-A, TR-B and TH-B inputs. Bits 4-7 are their levels when they are outputs. From reset it is $0F, with all four inputs.
@@ -125,6 +125,9 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 | `cart_rd` | out | 1 | The CPU's read strobe is on the cartridge's slot below `$C000` |
 | `cpu_next` | out | 1 | The next master tick makes a CPU T-state (from registers, for a hold on `ce_m`) |
 | `ce` | out | 1 | A CPU T-state |
+| `psg_tick` | out | 1 | The PSG counted, with `ce` |
+| `psg_mix` | out | 15 | The PSG's channels summed (`audio/sn76489`'s left mix: the Master System's sound is mono) |
+| `psg_wr`, `psg_state` | out | 1, 113 | A write lands at the PSG, and its state (`sms_roms_test` compares it with MesenCE's) |
 | `cpu_pc`, `cpu_boundary`, `cpu_halt` | out | 16, 1, 1 | The CPU's `dbg_pc`, `dbg_boundary` and `halt` |
 
 ## sms_sys, under the test shell
@@ -138,7 +141,7 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 It stops between master ticks, so stopping and starting leave it exactly as if it had run on.
 
 - **ROM outside (`ROM_EXT`):** a ROM byte is fetched as its address comes, while the CPU drives any address in the cartridge's slot below `$C000`, and held. The master tick that makes the CPU's T-state ending a read strobe there waits (`clock_enable`'s hold) until the byte has been there a clock. The address comes a T-state before the strobe, so a fetch has two T-states, about 26 clocks at the boards' rates against an SDRAM read's 8 or so: only a refresh in the way costs time. Register `54` counts the clocks waited. The shell's accesses to the ROM take the port between fetches. `sms_sdram` puts it in an SDRAM (`memory/sdram`), 4 MB of room, as `gb_sdram` does; `sms_axi` behind an AXI slave, through a read cache (`memory/cache`, fetching the next line after a miss) and `memory/axi-bridge`, as `gb_axi` does: the PYNQ-Z2's DDR3 through HP0.
-- **HDMI (`VIDEO`):** `sms_video` shows the VDP's display window at 720p through `video/line-scaler`: three times its size, 768 × 720 in the middle, each 2-bit channel spread over 8 bits ($00, $55, $AA, $FF), as HDMI with audio (no samples until the PSG). With register `34`'s bit 0 the system keeps pace with the display: it waits at each window's end until the display's request at line 670, so each display frame shows one window whole. Keeping pace, a frame limit stops the system at that frame's window's end, where it would wait, so the display frame showing it is drawn whole. The boards run the master clock 1.7% fast (4/17 of the Tang Nano 20K's 46.40625 MHz, 5/17 of the Tang Console 138K's 37.1875 MHz: the same fraction of each board's pixel clock), so a frame of 179,208 ticks takes 98.5% of a display frame; at the console's rate it would take 100.1% and miss every request.
+- **HDMI (`VIDEO`):** `sms_video` shows the VDP's display window at 720p through `video/line-scaler`: three times its size, 768 × 720 in the middle, each 2-bit channel spread over 8 bits ($00, $55, $AA, $FF), as HDMI with audio: the PSG's mix resampled to 48 kHz (`audio/resampler`, 800 samples a frame of 3,733.5 PSG ticks, one frame a display frame while keeping pace), the same on both sides. With register `34`'s bit 0 the system keeps pace with the display: it waits at each window's end until the display's request at line 670, so each display frame shows one window whole. Keeping pace, a frame limit stops the system at that frame's window's end, where it would wait, so the display frame showing it is drawn whole. The boards run the master clock 1.7% fast (4/17 of the Tang Nano 20K's 46.40625 MHz, 5/17 of the Tang Console 138K's 37.1875 MHz: the same fraction of each board's pixel clock), so a frame of 179,208 ticks takes 98.5% of a display frame; at the console's rate it would take 100.1% and miss every request.
 
 | Shell address | Holds |
 | --- | --- |
@@ -161,16 +164,19 @@ It stops between master ticks, so stopping and starting leave it exactly as if i
 | `0x24` | 2 | `keys`, then `keys2` |
 | `0x2A` | 2 | Read-only: the CPU's PC |
 | `0x2C` | 2 | Read-only: the room for the cartridge's ROM and RAM, log2 |
+| `0x30` | 4 | Read-only: the sound's CRC-32: the PSG's mix at each of its ticks since reset, 16 bits, low byte first |
 | `0x34` | 1 | With `VIDEO`: bit 0 keep pace with the display; write bit 1 to take the video CRC |
 | `0x36` | 1 | Read-only: bit 0, the video CRC's display frame showed its window whole |
 | `0x38` | 4 | The video CRC is of the display frame showing frame this + 1 |
 | `0x3C` | 4 | Read-only: the video CRC (of the display frame's TMDS symbols, the data islands' packets as 0, as `nes_video`'s) |
 | `0x40` | 4 | Read-only: display frames whose window started on request, then lines late (2 bytes each) |
 | `0x44` | 2 | Read-only: lines overwritten before they were shown |
+| `0x48` | 4 | Read-only, with `VIDEO`: the CRC-32 of the sample pairs sent to HDMI (left then right, each 16-bit, low byte first) |
+| `0x4C` | 4 | Read-only, with `VIDEO`: the sample pairs sent since reset |
 | `0x50` | 1 | The cartridge's ROM's size, log2 (14 to 22): its banks wrap there |
 | `0x54` | 4 | Read-only, with `ROM_EXT`: clocks the CPU has waited on the ROM since reset |
 
-The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end. `rig::sms::frame_test` runs a frame check: it stops at each frame the ROM's input script changes the keys at, then at the golden frame, and reads its CRC and lines. `rig::sms::hdmi_test` runs one on HDMI: the input script without pacing, then keeping pace to the golden frame, and takes the video CRC of the display frame showing it.
+The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end. `rig::sms::frame_test` runs a frame check: it stops at each frame the ROM's input script changes the keys at, then at the golden frame, and reads its CRC and lines, and the sound's CRC to check against the sim's (`harness/golden/sms_audio_crc32.txt`). `rig::sms::hdmi_test` runs one on HDMI: the input script without pacing, then keeping pace to the golden frame, and takes the video CRC of the display frame showing it.
 
 ## Tests
 
@@ -184,20 +190,22 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
   - the VDP's 192, 224 and 240-line modes, which no test ROM covers: the V counter's jump and each frame's lines;
   - the display's window in each mode: 240 lines in order, the picture's pixels in its middle.
 - **`sms_roms_test`:** runs each ROM in `testroms/manifest-sms.toml` whose `needs` the system has, against MesenCE's result in `harness/golden/sms_frames_crc32.txt`. A master tick comes every 2 clocks.
-  - **Frame checks:** FluBBa's VDP Test's six pages and sverx's Test Suite's menu and System Info, each run from power-up with its input script to its golden frame, whose CRC-32 and lines must be MesenCE's. The runs that share a ROM and a script run once, on a thread each (about 80 s). `RS_SMS_DUMP=<dir>` writes each frame there, a row a line in hex, for `tools/frame.py --system sms diff` against `sms_frames.py --dump`.
+  - **Frame checks:** FluBBa's VDP Test's six pages, sverx's Test Suite's menu and System Info, and our PSG test ROM's (`testroms/sms/psg`, the display off), each run from power-up with its input script to its golden frame, whose CRC-32 and lines must be MesenCE's. The runs that share a ROM and a script run once, on a thread each (about 80 s). `RS_SMS_DUMP=<dir>` writes each frame there, a row a line in hex, for `tools/frame.py --system sms diff` against `sms_frames.py --dump`. The sound's CRC at each golden frame must be `harness/golden/sms_audio_crc32.txt`'s, which `RS_SMS_AUDIO_OUT=<file>` writes instead, after an intended change to the sound; the boards must give the same.
+  - **The PSG's state:** for each ROM in `harness/golden/sms_psg_crc32.txt` (`tools/mesen/sms_psg.py`: the manifest's ROMs with `psg`), at each instruction that writes the PSG, the PSG's state as that instruction starts must be MesenCE's: the latch, each tone's register, counter, output bit and volume, the noise register, counter, shift register, its input bit, output and volume. The golden line is the count of writes and the CRC of a line each; `RS_SMS_PSG_DUMP=<dir>` writes the lines, to diff against `sms_psg.py --dump`. All 91 writes of `testroms/sms/psg` match. MesenCE's port-write callbacks don't fire in its test runner, so the script watches for the instructions instead, and its `getState` runs the PSG up to the moment. sverx's Test Suite plays tunes on each channel, but only at a button press, which MesenCE's test runner doesn't apply at the same moment every run, so it isn't a check.
   - **ZEXDOC and ZEXALL:** their text in cartridge RAM must match what the SDSC console printed, end with "Tests complete", and have no " expected " (a test's CRC differing). They must also finish within twice MesenCE's frames.
   - The full runs take about 2.5 and 3 hours (267,420 and 316,800 frames). By default each ROM runs to frame 3,000 instead, about 35 of its 67 tests, and the text so far must show none failing.
   - `RS_SMS_LONG=1` runs them to the end.
 - **`harness_test`'s `sms_sys` cases:** ZEXDOC's first 200 frames and VDP Test's first page through the shell, as a board runs them, on the bare system and on the PYNQ-Z2's build (`make_sms_axi_sim`: `sms_axi` on the AXI memory model). Also checks the ROM room's limit.
-- **`harness_test`'s Master System HDMI cases**, on the Tang Nano 20K's build (`make_sms_hdmi_sim`: `sms_sdram` and the SDRAM model) and the Tang Console 138K's (`make_sms_console_sim`: its SDRAM module, the system clock half the pixel clock), each the same: a receiver decodes VDP Test's first page from the TMDS symbols, keeping pace, and reads its picture back three times its size, with MesenCE's CRC, the border plain, 720p's timing, and the video CRC of `harness/golden/sms_hdmi_crc32.txt`; ZEXDOC's first 100 frames with the ROM in the SDRAM, waiting on it under 5% of the time; and a frame taking at most 98.6% of a display frame.
+- **`harness_test`'s Master System HDMI cases**, on the Tang Nano 20K's build (`make_sms_hdmi_sim`: `sms_sdram` and the SDRAM model) and the Tang Console 138K's (`make_sms_console_sim`: its SDRAM module, the system clock half the pixel clock), each the same: a receiver decodes VDP Test's first page from the TMDS symbols, keeping pace, and reads its picture back three times its size, with MesenCE's CRC, the border plain, 720p's timing, and the video CRC of `harness/golden/sms_hdmi_crc32.txt`, and every 48 kHz sample pair `sms_sys` sent arriving in the HDMI audio packets, in order; ZEXDOC's first 100 frames with the ROM in the SDRAM, waiting on it under 5% of the time; and a frame taking at most 98.6% of a display frame.
 
 ## Status
 
 - **The VDP:** all 8 frame checks match. On VDP Test, every result is Ok. but MesenCE's own miss on the sprite page ("Offscreen Y, col"), where the golden frame is the hardware's (Gearsystem's) and the core gives it.
 - **ZEXDOC and ZEXALL:** both passed to the end in `sms_roms_test` with `RS_SMS_LONG=1` before the VDP (S2): ZEXDOC suspends the SDSC console at frame 267,421 and ZEXALL at 316,798; MesenCE's results come at 267,420 and 316,800, which its check (every 60 frames) rounds up. The two runs took 3 h 45 min together on two threads. They now run with the VDP's frames and interrupts.
+- **The PSG:** its state is MesenCE's at all 91 writes of our PSG test ROM, which writes every register through each path the port has; each frame check's sound has the sim's CRC.
 - **Still to come:**
-  - the PSG (S5);
-  - the HDMI capture on each board (S4);
+  - the PSG on the boards: the sound's CRCs and an HDMI recording (S5);
+  - the Tang Nano 20K's HDMI capture (S4);
   - the other mappers (Codemasters and the Korean ones), as games on hand need them;
   - the Game Gear (S7).
 
