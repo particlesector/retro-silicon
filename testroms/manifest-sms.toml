@@ -46,6 +46,14 @@ build = ["sh", "-c", "wla-z80 -o object.o testmain.asm && printf '[objects]\\nob
 # sverx's SMS Test Suite v0.38 (no licence stated: fetched, never copied).
 url = "https://github.com/sverx/SMSTestSuite/releases/download/v0.38/"
 
+[sources.sms-roms]
+# retro-silicon's own test ROMs (testroms/sms, Apache-2.0), for what no public test covers; built
+# with WLA DX 10.8 (testroms/sms's README).
+dir = "sms"
+license = "Apache-2.0"
+credit = "retro-silicon"
+build = ["make"]
+
 [sources.z80]
 # SingleStepTests' Z80 tests (MIT): 1,000 cases for each opcode, prefixes
 # included, each its registers and memory before and after, its ports, and its
@@ -179,3 +187,22 @@ covers = "System Info: not Japanese, VDP 315-5246, 60 Hz, an NMOS Z80, and what 
 check = "frame"
 frames = 460
 input = "300:2, 305:0, 320:2, 325:0, 340:2, 345:0, 360:16, 365:0"
+
+# The PSG (S5). No public test ROM covers the SN76489, and it can't be read back, so these are
+# checked by its state: `psg = N` runs N frames, and at each write the core's PSG must have
+# MesenCE's state (tools/mesen/sms_psg.py, harness/golden/sms_psg_crc32.txt). sverx's Test Suite
+# plays a tune on each channel, but only on a button press, and MesenCE's test runner doesn't apply
+# a script's input at the same moment every run (the suite's first write moved by up to 24,000
+# T-states over three runs), so it can't give exact states.
+[[rom]]
+id = "rs-psg"
+source = "sms-roms"
+path = "psg.sms"
+sha256 = "b7f66fdd000e22479b7da82503102207e898c2316053108438779de310ea3f25"
+model = "sms"
+needs = "cpu, psg"
+covers = "The PSG written through each path its port has: latch and data bytes to every register, data bytes to volume and noise registers, tones of 0 and 1, both noise modes at each rate and at tone 2's, the noise register's reset, writes within one tick, the volume steps, the port's mirrors, and each instruction that writes a port (OUT (n),A, OUT (C),r, OUT (C),0, OUTI, OTIR); with the display off"
+check = "frame"
+frames = 30
+psg = 30
+

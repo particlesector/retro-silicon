@@ -38,6 +38,7 @@ enum Reg : uint32_t {
     kPc = 0x2A,          // 2 bytes, read-only: the CPU's PC
     kRomRoom = 0x2C,     // read-only: the room for the cartridge's ROM, log2
     kRamRoom = 0x2D,     // read-only: and for its RAM (15)
+    kSoundCrc = 0x30,    // 4 bytes, read-only: the CRC-32 of the PSG's mix at each of its ticks since reset
     kVideo = 0x34,       // with VIDEO: bit 0 keep pace with the display; write bit 1 to take the video CRC
     kVideoWhole = 0x36,  // bit 0: the video CRC's display frame showed its window whole
     kVcapFrame = 0x38,   // 4 bytes: the video CRC is of the display frame showing frame kVcapFrame + 1
@@ -45,6 +46,8 @@ enum Reg : uint32_t {
     kVideoShown = 0x40,  // 2 bytes, read-only: display frames whose window started on request
     kVideoLate = 0x42,   // 2 bytes, read-only: lines late
     kVideoOverrun = 0x44,  // 2 bytes, read-only: lines overwritten before they were shown
+    kPcmCrc = 0x48,      // 4 bytes, read-only, with VIDEO: the CRC-32 of the sample pairs sent to HDMI
+    kPcmCount = 0x4C,    // 4 bytes, read-only, with VIDEO: sample pairs sent since reset
     kRomLog2 = 0x50,     // the cartridge's ROM's size, log2 (14 to 22): its banks wrap there
     kWaits = 0x54,       // 4 bytes, read-only, with ROM_EXT: clocks the CPU has waited on the ROM since reset
 };
@@ -78,6 +81,10 @@ public:
     uint32_t frames();
     uint32_t frame_crc();
     int frame_lines();
+    uint32_t sound_crc();
+    // With VIDEO: the CRC-32 of the sample pairs sent to HDMI (each 16-bit, left then right, low byte
+    // first) and their count since reset.
+    std::pair<uint32_t, uint32_t> pcm();
     // Runs on to `frames` frames ended and waits there (the system stays stopped at the limit).
     void run_to_frame(uint32_t frames);
     uint32_t cycles();
@@ -143,10 +150,20 @@ struct ZexText {
 TestResult zex_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom, uint32_t frames = 0,
                     std::optional<uint32_t> build_id = std::nullopt);
 
+// A line of harness/golden/sms_audio_crc32.txt (sms_roms_test's RS_SMS_AUDIO_OUT): the sound's CRC
+// (register 30) at a ROM's golden frame, from the sim.
+struct AudioGolden {
+    uint32_t frames = 0;
+    uint32_t crc = 0;
+};
+std::map<std::string, AudioGolden> load_audio_golden(const std::string& file);
+
 // A frame check (a check "frame" line): the ROM from power-up with its input script, to the golden
-// frame, whose CRC-32 and active lines must be MesenCE's (the result's CRC32 is the frame's).
+// frame, whose CRC-32 and active lines must be MesenCE's (the result's CRC32 is the frame's). Given
+// `audio`, the sound's CRC there must be audio->crc (the result's audio CRC32 is the sound's).
 TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom,
-                      std::optional<uint32_t> build_id = std::nullopt);
+                      std::optional<uint32_t> build_id = std::nullopt,
+                      std::optional<AudioGolden> audio = std::nullopt);
 
 // A frame check on HDMI: as frame_test, its input script without pacing, then keeping pace with
 // the display to the golden frame, whose display frame's video CRC it returns (the result's CRC32).

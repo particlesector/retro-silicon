@@ -58,7 +58,8 @@ TEST_CASE("sms_sys: VDPTest's first page through the shell") {
     if (rom.empty()) SKIP("no " << roms << "/" << g->path);
     auto link = axi ? rig::make_sms_axi_sim() : rig::make_sms_sim();
     const uint32_t id = axi ? RS_SMS_AXI_BUILD_ID : RS_SMS_BUILD_ID;
-    auto r = rig::sms::frame_test(*link, *g, rom, id);
+    const auto audio = rig::sms::load_audio_golden(RS_SMS_AUDIO_GOLDEN);
+    auto r = rig::sms::frame_test(*link, *g, rom, id, audio.at(g->id));
     INFO(r.detail << " (" << r.notes << ")");
     CHECK(r.passed);
     CHECK(r.crc32 == g->crc);

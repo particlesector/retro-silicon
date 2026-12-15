@@ -33,8 +33,8 @@
 //
 // The VDP (sms_vdp) drives /INT, ends frames and samples Pause where MesenCE's
 // does (as the V counter becomes 261), and a rising TH latches its H counter.
-// Not here yet (S5 of the Master System's roadmap): the PSG, whose port takes
-// writes without effect.
+// The PSG (audio/sn76489, in the VDP on the real console) takes writes to
+// ports $40-$7F; its ticks fall every 16 T-states from reset (PSG_PHASE).
 //
 // After a reset the system zeroes work RAM (`clearing`: hold `ce` low until
 // it ends) and puts $AB at $C000, as MesenCE starts without a BIOS: the value
@@ -45,7 +45,8 @@ module sms #(
     parameter int CPU_PHASE   = 0,  // 0-2: the master tick of the 3 a T-state takes
     parameter int DOT_PHASE   = 0,  // 0-1: the master tick of the 2 a dot takes
     parameter int START_CYCLE = 3,
-    parameter int START_LINE  = 0
+    parameter int START_LINE  = 0,
+    parameter int PSG_PHASE   = 0   // 0-15: the T-state, of the 16 from reset, the PSG ticks on
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -81,6 +82,10 @@ module sms #(
     output logic [5:0]  vid_color,
     output logic        vid_end,
     output logic        ce,          // a CPU T-state (for the system's counts)
+    output logic        psg_tick,    // the PSG counted, with ce
+    output logic [14:0] psg_mix,     // the PSG's channels mixed (audio/sn76489's left mix: the Master System's mono)
+    output logic        psg_wr,      // a write to the PSG lands at this clock
+    output logic [112:0] psg_state,  // the PSG's state, for the sim's comparison with MesenCE's (sms_roms_test)
     output logic [15:0] cpu_pc,
     output logic        cpu_boundary,
     output logic        cpu_halt
@@ -219,6 +224,35 @@ module sms #(
     end
 
     // ---- The SDSC debug console ----
+    // ---- The PSG: ports $40-$7F, written only ----
+    // A write lands a T-state after the Z80's write strobe, at the end of the I/O cycle, where
+    // MesenCE's lands (it counts the cycle's 4 T-states, then writes): our Z80 writes a port at
+    // the end of T3, as the chip does. Which T-state the real PSG takes it on isn't known.
+    logic       psg_pend;
+    logic [7:0] psg_wdata;
+    always_ff @(posedge clk)
+        if (rst) psg_pend <= 1'b0;
+        else if (ce) begin
+            psg_pend  <= io_wr && pg == 2'b01;
+            psg_wdata <= dout;
+        end
+    assign psg_wr = ce && psg_pend;
+    logic [14:0] psg_mix_r;
+    logic [2:0]  p_latch, p_out, p_ctl;
+    logic [29:0] p_reload, p_timer;
+    logic [9:0]  p_ntimer;
+    logic [15:0] p_lfsr, p_vols;
+    logic [7:0]  p_pan;
+    logic [3:0]  p_bits;
+    logic        p_lfsr_in, p_nout;
+    sn76489 #(.TICK_PHASE(PSG_PHASE)) u_psg (
+        .clk, .rst, .ce, .wr(psg_wr), .wdata(psg_wdata), .pan_wr(1'b0), .pan_wdata(8'h00),
+        .tick(psg_tick), .bits(p_bits), .vols(p_vols), .mix_l(psg_mix), .mix_r(psg_mix_r),
+        .dbg_latch(p_latch), .dbg_reload(p_reload), .dbg_timer(p_timer), .dbg_out(p_out),
+        .dbg_noise_ctl(p_ctl), .dbg_noise_timer(p_ntimer), .dbg_lfsr(p_lfsr), .dbg_lfsr_in(p_lfsr_in),
+        .dbg_noise_out(p_nout), .dbg_pan(p_pan));
+    assign psg_state = {p_vols, p_nout, p_lfsr_in, p_lfsr, p_ntimer, p_ctl, p_out, p_timer, p_reload, p_latch};
+
     assign sdsc_valid = ce && io_wr && a[7:0] == 8'hFD;
     assign sdsc_data  = dout;
     assign sdsc_stop  = ce && io_wr && a[7:0] == 8'hFC && dout == 8'h01;
@@ -228,5 +262,5 @@ module sms #(
         if (rst) nmi <= 1'b0;
         else if (pause_tick) nmi <= keys[6];
 
-    wire unused = &{1'b0, rfsh, a[5:1]};
+    wire unused = &{1'b0, rfsh, a[5:1], psg_mix_r, p_bits, p_pan};
 endmodule

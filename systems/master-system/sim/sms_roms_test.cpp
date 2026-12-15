@@ -50,7 +50,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // What the system has so far (the manifest's `needs`; harness's rig::sms::system_has() is the same).
-const std::set<std::string> kHas = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt"};
+const std::set<std::string> kHas = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt", "psg"};
 constexpr long kShortFrames = 3000;
 
 struct Rom {
@@ -140,6 +140,7 @@ bool has_all(const std::set<std::string>& needs) {
 
 struct Frame {
     uint32_t crc = 0;
+    uint32_t sound = 0;  // the sound's CRC to this frame's end (sms_sys's register 30)
     int lines = 0;
     std::vector<uint8_t> pixels;  // 256 a line, as many lines as it has
 };
@@ -151,7 +152,31 @@ struct Run {
     long stop_frame = -1;  // ...when the SDSC console's "suspend emulation" came
     bool halted = false;
     std::map<long, Frame> at;  // the frames asked for, by the count of frames ended
+    // At each write to the PSG: "<frame> <T-state> <state>", the T-state its instruction started
+    // at (T-states before it) and the PSG's state then, as MesenCE's Lua shows it
+    // there: the latched register, each tone's reload, timer, output and volume, then the noise's
+    // control, timer, LFSR, its input bit, output and volume.
+    std::vector<std::string> psg;
 };
+
+// The PSG's state from sms_cart_top's psg_state, as MesenCE's Lua shows its own.
+std::string psg_state(const VlWide<4>& w) {
+    auto bits = [&](int lo, int n) {
+        uint64_t v = 0;
+        for (int i = 0; i < n; i++) v |= uint64_t((w[(lo + i) / 32] >> ((lo + i) % 32)) & 1) << i;
+        return static_cast<unsigned>(v);
+    };
+    // {vols 16, nout, lfsr_in, lfsr 16, ntimer 10, ctl 3, out 3, timer 30, reload 30, latch 3}
+    const unsigned latch = bits(0, 3);
+    std::string t = std::to_string(latch);
+    for (int i = 0; i < 3; i++) {
+        t += " " + std::to_string(bits(3 + 10 * i, 10)) + " " + std::to_string(bits(33 + 10 * i, 10)) + " " +
+             std::to_string(bits(63 + i, 1)) + " " + std::to_string(bits(97 + 4 * i, 4));
+    }
+    t += " " + std::to_string(bits(66, 3)) + " " + std::to_string(bits(69, 10)) + " " + std::to_string(bits(79, 16)) +
+         " " + std::to_string(bits(95, 1)) + " " + std::to_string(bits(96, 1)) + " " + std::to_string(bits(109, 4));
+    return t;
+}
 
 // Runs from power-up until `limit` frames have ended (or, `zex`, the SDSC console's "suspend
 // emulation"), with the input script, keeping the frames `want` asks for.
@@ -201,6 +226,11 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
     f.pixels.assign(256 * 240, 0);
     size_t next_key = 0;
     bool phase = false;
+    long tstates = 0;
+    uint32_t sound = 0xFFFFFFFFu;  // the PSG's mix at each tick, 16 bits low byte first, as sms_sys's
+    struct Snap { long t; VlWide<4> w; };
+    std::vector<Snap> ring(32);  // the PSG's state after each of the last 32 T-states
+    long start = 0;              // T-states before the instruction running now
     while (r.frames < limit) {
         while (next_key < input.size() && input[next_key].first <= r.frames) m->keys = input[next_key++].second;
         m->ce_m = !phase;
@@ -218,12 +248,23 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
         bool stop = m->sdsc_stop;
         bool fe = m->frame_end;
         int lines = m->lines;
+        bool psg_wr = m->psg_wr;
+        if (m->psg_tick) sound = crc_update(crc_update(sound, m->psg_mix & 0xFF), m->psg_mix >> 8);
+        bool ce = m->ce;
+        if (ce) tstates++;
+        if (ce && m->cpu_boundary) start = tstates - 1;
+        if (psg_wr) {
+            const Snap& at = ring[start & 31];
+            r.psg.push_back(std::to_string(r.frames) + " " + std::to_string(at.t) + " " + psg_state(at.w));
+        }
         clock();
+        if (ce) ring[tstates & 31] = {tstates, m->psg_state};
         if (fe) {
             r.frames++;
             if (want.count(r.frames)) {
                 Frame k;
                 k.crc = ~crc;
+                k.sound = ~sound;
                 k.lines = lines;
                 k.pixels.assign(f.pixels.begin(), f.pixels.begin() + 256 * lines);
                 r.at[r.frames] = k;
@@ -288,6 +329,24 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
         });
     for (auto& t : pool) t.join();
 
+    // The sound's CRC at each checked frame must be harness/golden/sms_audio_crc32.txt's, which
+    // RS_SMS_AUDIO_OUT=<file> writes instead, after an intended change to the sound. MesenCE has no
+    // equivalent: the PSG's check against MesenCE is its state at each write (below).
+    const char* audio_out = std::getenv("RS_SMS_AUDIO_OUT");
+    std::map<std::string, std::pair<long, uint32_t>> audio_golden, audio_got;
+    {
+        std::ifstream a(RS_SMS_AUDIO_GOLDEN);
+        std::string l;
+        while (std::getline(a, l)) {
+            if (l.empty() || l[0] == '#') continue;
+            std::istringstream ls(l);
+            std::string id, c;
+            long fr = 0;
+            ls >> id >> fr >> c;
+            audio_golden[id] = {fr, static_cast<uint32_t>(std::stoul(c, nullptr, 16))};
+        }
+    }
+
     for (size_t i = 0; i < keys.size(); i++)
         for (const auto& g : groups[keys[i]]) {
             auto it = runs[i].at.find(g.frames);
@@ -305,10 +364,31 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
                     o << "\n";
                 }
             }
-            std::printf("%s: frame %ld, %d lines, CRC %08x (MesenCE's %08x)\n", g.id.c_str(), g.frames, f.lines, f.crc, g.crc);
+            std::printf("%s: frame %ld, %d lines, CRC %08x (MesenCE's %08x), sound %08x\n", g.id.c_str(), g.frames,
+                        f.lines, f.crc, g.crc, f.sound);
             CHECK(f.lines == g.lines);
             CHECK(f.crc == g.crc);
+            audio_got[g.id] = {g.frames, f.sound};
+            if (!audio_out) {
+                auto a = audio_golden.find(g.id);
+                CHECK(a != audio_golden.end());
+                if (a != audio_golden.end()) {
+                    CHECK(a->second.first == g.frames);
+                    CHECK(a->second.second == f.sound);
+                }
+            }
         }
+    if (audio_out && only.empty()) {
+        std::ofstream o(audio_out);
+        o << "# The sound's CRC-32 at each frame-checked ROM's golden frame, from the sim: id, the frame, the CRC\n"
+             "# of the PSG's mix at each of its ticks since reset (sms_sys's register 30). Written by\n"
+             "# systems/master-system's sms_roms_test (RS_SMS_AUDIO_OUT); the boards must give the same.\n";
+        for (const auto& [id, v] : audio_got) {
+            char c[16];
+            std::snprintf(c, sizeof c, "0x%08x", v.second);
+            o << id << " " << v.first << " " << c << "\n";
+        }
+    }
 }
 
 TEST_CASE("Master System: ZEXDOC and ZEXALL match MesenCE's results") {
@@ -362,4 +442,51 @@ TEST_CASE("Master System: ZEXDOC and ZEXALL match MesenCE's results") {
         std::printf("%s: %ld frames%s, %zu bytes of text\n", g.id.c_str(), r.frames,
                     r.stop_frame >= 0 ? " (done)" : "", r.sdsc.size());
     }
+}
+
+TEST_CASE("Master System: the PSG's state at each write matches MesenCE's") {
+    // harness/golden/sms_psg_crc32.txt (tools/mesen/sms_psg.py): id, frames, writes, the CRC-32 of a
+    // line a write, "<T-states before its instruction> <the PSG's state>\n". The ROM's path and input
+    // come from its frame check's line. RS_SMS_PSG_DUMP=<dir> writes <id>.psg, the lines with each
+    // write's frame first, as sms_psg.py --dump prints them.
+    if (!fs::exists(fs::path(RS_TESTROMS) / "sms-roms")) SKIP("test ROMs not found: run testroms/fetch.py");
+    const fs::path roms_dir = RS_TESTROMS;
+    const auto frames = read_golden(RS_SMS_GOLDEN, {});
+    std::ifstream in(RS_SMS_PSG_GOLDEN);
+    REQUIRE(in);
+    const char* dump = std::getenv("RS_SMS_PSG_DUMP");
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream ls(line);
+        std::string id, crc;
+        long want_frames = 0;
+        size_t writes = 0;
+        ls >> id >> want_frames >> writes >> crc;
+        auto f = std::find_if(frames.begin(), frames.end(), [&](const Rom& r) { return r.id == id; });
+        INFO(id);
+        REQUIRE(f != frames.end());
+        const fs::path p = roms_dir / f->path;
+        REQUIRE(fs::exists(p));
+        std::ifstream rf(p, std::ios::binary);
+        std::vector<uint8_t> image((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
+        Run r = run(image, want_frames, false, false, parse_input(f->input));
+        uint32_t c = 0xFFFFFFFFu;
+        std::ofstream d;
+        if (dump) d.open(fs::path(dump) / (id + ".psg"));
+        for (const auto& l : r.psg) {
+            const std::string t = l.substr(l.find(' ') + 1) + "\n";  // without the frame
+            for (char ch : t) c = crc_update(c, static_cast<uint8_t>(ch));
+            if (dump) d << l << "\n";
+        }
+        char got[16];
+        std::snprintf(got, sizeof got, "0x%08x", ~c);
+        std::printf("%-12s %zu writes in %ld frames, %s (MesenCE %zu, %s)\n", id.c_str(), r.psg.size(), want_frames,
+                    got, writes, crc.c_str());
+        CHECK(r.psg.size() == writes);
+        CHECK(std::string(got) == crc);
+        n++;
+    }
+    CHECK(n > 0);
 }

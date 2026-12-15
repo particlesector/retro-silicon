@@ -132,7 +132,19 @@ module sms_sys #(
         .keys, .keys2, .sdsc_data, .sdsc_valid, .sdsc_stop,
         .frame_end, .pix_we, .pix_x, .pix_y, .pix_color, .lines,
         .vid_we, .vid_x, .vid_y, .vid_color, .vid_end, .ce,
+        .psg_tick, .psg_mix, .psg_wr, .psg_state,
         .cpu_pc, .cpu_boundary, .cpu_halt);
+
+    // ---- The sound's CRC: the PSG's mix at each of its ticks since reset (register 30) ----
+    logic        psg_tick, psg_wr;
+    logic [14:0] psg_mix;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic [112:0] psg_state;  // the sim's (sms_cart_top's), for the comparison with MesenCE's
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [31:0] snd_crc;
+    crc32 #(.W(16)) u_scrc (.clk, .rst, .en(psg_tick), .data({1'b0, psg_mix}), .crc(snd_crc),
+                            .st_we(1'b0), .st_wdata(32'd0));
+    wire unused_psg = &{1'b0, psg_wr};
 
     // ---- Each frame's CRC, as its pixels come ----
     logic [31:0] crc_now, frame_crc;
@@ -290,11 +302,14 @@ module sms_sys #(
             5'h09: reg_q = byte_of({18'd0, keys2, 1'b0, keys}, r[1:0]);
             5'h0A: reg_q = byte_of({cpu_pc, 16'd0}, r[1:0]);
             5'h0B: reg_q = byte_of({16'd0, 8'd15, 8'(ROM_LOG2)}, r[1:0]);
+            5'h0C: reg_q = byte_of(snd_crc, r[1:0]);
             5'h0D: reg_q = byte_of({15'd0, vcap_ok, 14'd0, vcap_armed, vid_pace}, r[1:0]);
             5'h0E: reg_q = byte_of(vcap_frame, r[1:0]);
             5'h0F: reg_q = byte_of(vcrc, r[1:0]);
             5'h10: reg_q = byte_of({v_late, v_shown}, r[1:0]);
             5'h11: reg_q = byte_of({16'd0, v_over}, r[1:0]);
+            5'h12: reg_q = byte_of(pcm_crc, r[1:0]);
+            5'h13: reg_q = byte_of(pcm_n, r[1:0]);
             5'h14: reg_q = byte_of({27'd0, rom_log2}, r[1:0]);
             5'h15: reg_q = byte_of(waits, r[1:0]);
             default: ;
@@ -389,9 +404,32 @@ module sms_sys #(
         end
     end
 
+    // ---- The sound sent to HDMI: the CRC of its sample pairs (left then right, each 16-bit
+    // little-endian) and their count since reset, registers 48 and 4C (0 without VIDEO) ----
+    logic        pcm_v;
+    logic [31:0] pcm_lr, pcm_crc, pcm_n;
+    crc32 #(.W(32)) u_pcrc (.clk, .rst, .en(pcm_v), .data(pcm_lr), .crc(pcm_crc), .st_we(1'b0), .st_wdata(32'd0));
+    always_ff @(posedge clk)
+        if (rst) pcm_n <= '0;
+        else if (pcm_v) pcm_n <= pcm_n + 32'd1;
+
     if (VIDEO) begin : g_video
+        // The PSG's mix, 0 to 32,764, to 48 kHz: 800 samples a frame of 3,733.5 ticks (59,736
+        // T-states), one frame a display frame while keeping pace. Mono: both sides the same.
+        logic        a_v;
+        logic [15:0] a_s;
+        /* verilator lint_off UNUSEDSIGNAL */
+        logic        a_busy;
+        logic [31:0] a_st;
+        /* verilator lint_on UNUSEDSIGNAL */
+        resampler #(.NUM(1600), .DEN(7467), .SAVE_STATE(1'b0)) u_rs (
+            .clk, .rst, .ce(psg_tick), .in({psg_mix, 1'b0}), .valid(a_v), .busy(a_busy), .out(a_s),
+            .st_addr(2'd0), .st_rdata(a_st), .st_we(1'b0), .st_wdata(32'd0));
+        assign pcm_v  = a_v;
+        assign pcm_lr = {a_s, a_s};
         sms_video u_video (
             .clk, .rst, .pix_valid(vid_we), .pix(vid_color), .pix_x(vid_x), .pix_y(vid_y),
+            .a_valid(a_v), .a_l(a_s), .a_r(a_s),
             .waiting(v_waiting), .req(v_req),
             .cap_t(v_cap_t), .crc(v_crc), .crc_ok(v_crc_ok), .crc_t(v_crc_t),
             .shown(v_shown), .late(v_late), .overrun(v_over),
@@ -407,6 +445,8 @@ module sms_sys #(
         assign tmds0    = '0;
         assign tmds1    = '0;
         assign tmds2    = '0;
+        assign pcm_v    = 1'b0;
+        assign pcm_lr   = '0;
         wire unused_video = &{1'b0, pclk, v_waiting, v_cap_t, vid_we, vid_color, vid_x, vid_y};
     end
 

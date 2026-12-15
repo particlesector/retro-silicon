@@ -16,6 +16,8 @@ filesets:
     file_type: systemVerilogSource
     depend:
       - retro-silicon:cpu:z80
+      - retro-silicon:audio:sn76489
+      - retro-silicon:audio:resampler
       - retro-silicon:common:clock-enable
       - retro-silicon:common:crc32
       - retro-silicon:common:por

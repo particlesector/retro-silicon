@@ -8,6 +8,7 @@
 | `frames.py` | The NES's golden frames, from `testroms/manifest.toml`, into `harness/golden/nes_frames*_crc32.txt` |
 | `gb_frames.py` | The Game Boy's and the Color's, from `testroms/manifest-gb.toml`, into `harness/golden/gb_frames_crc32.txt` |
 | `sms_frames.py` | The Master System's, from `testroms/manifest-sms.toml`, into `harness/golden/sms_frames_crc32.txt`, and ZEXDOC's and ZEXALL's results from cartridge RAM |
+| `sms_psg.py` | The Master System PSG's state at each write, for the manifest's ROMs with `psg`, into `harness/golden/sms_psg_crc32.txt`: MesenCE's `getState` at each instruction that writes the PSG (its port-write callbacks don't fire in the test runner) |
 | `check.py` | Checks the NES test ROMs' own pass/fail results in MesenCE (with `blargg.lua`) |
 | `mesen.py` | What the scripts share: MesenCE's settings, firmware and battery saves in a home folder of its own, a headless run, input scripts, running ROMs in parallel, writing a golden list, and `LUA_PRELUDE`, the Lua each generated script starts with |
 

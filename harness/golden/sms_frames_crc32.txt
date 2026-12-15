@@ -11,3 +11,4 @@ vdptest-cycles sms 522 192 0x10b55510 frame - flubba-vdp/VDPTest.sms input=222:1
 vdptest-hcounter sms 560 192 0x56c92fc2 frame - flubba-vdp/VDPTest.sms input=222:16,227:0,260:16,265:0,388:16,393:0,447:16,452:0,485:16,490:0,523:16,528:0,561:16,566:0
 suite-menu sms 300 192 0xa5b9971f frame - sverx-suite/SMSTestSuite.sms
 suite-sysinfo sms 460 192 0x4bdbb466 frame - sverx-suite/SMSTestSuite.sms input=300:2,305:0,320:2,325:0,340:2,345:0,360:16,365:0
+rs-psg sms 30 192 0x9b32eafb frame - sms-roms/psg.sms

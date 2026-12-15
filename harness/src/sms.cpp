@@ -88,6 +88,8 @@ uint32_t Console::frames() { return get32(kFrames); }
 uint32_t Console::cycles() { return get32(kCycles); }
 uint32_t Console::frame_crc() { return get32(kFrameCrc); }
 int Console::frame_lines() { return static_cast<int>(get32(kFrameLines) & 0x1FF); }
+uint32_t Console::sound_crc() { return get32(kSoundCrc); }
+std::pair<uint32_t, uint32_t> Console::pcm() { return {get32(kPcmCrc), get32(kPcmCount)}; }
 void Console::run_to_frame(uint32_t n) {
     stop_frame(n);
     run();
@@ -214,7 +216,7 @@ std::map<std::string, std::set<std::string>> load_needs(const std::string& manif
 }
 
 const std::set<std::string>& system_has() {
-    static const std::set<std::string> has = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt"};
+    static const std::set<std::string> has = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt", "psg"};
     return has;
 }
 
@@ -324,7 +326,26 @@ TestResult zex_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom
     }
 }
 
-TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom, std::optional<uint32_t> build_id) {
+std::map<std::string, AudioGolden> load_audio_golden(const std::string& file) {
+    std::ifstream f(file);
+    if (!f) throw RigError("can't read " + file);
+    std::map<std::string, AudioGolden> out;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream s(line);
+        std::string id, crc;
+        AudioGolden g;
+        s >> id >> g.frames >> crc;
+        if (!s) throw RigError(file + ": bad line: " + line);
+        g.crc = static_cast<uint32_t>(std::stoul(crc, nullptr, 16));
+        out[id] = g;
+    }
+    return out;
+}
+
+TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom, std::optional<uint32_t> build_id,
+                      std::optional<AudioGolden> audio) {
     TestResult r;
     r.name = g.id;
     auto t0 = std::chrono::steady_clock::now();
@@ -372,6 +393,11 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
         if (lines != g.lines)
             return finish(std::to_string(lines) + " active lines, MesenCE's " + std::to_string(g.lines));
         if (r.crc32 != g.crc) return finish("frame CRC " + hex(r.crc32, 8) + ", MesenCE's " + hex(g.crc, 8));
+        const uint32_t sound = sms.sound_crc();
+        r.audio_crc32 = sound;
+        if (audio && (audio->frames != g.frames || audio->crc != sound))
+            return finish("sound CRC " + hex(sound, 8) + " at frame " + std::to_string(g.frames) + ", the sim's " +
+                          hex(audio->crc, 8) + " (to frame " + std::to_string(audio->frames) + ")");
         return finish("");
     } catch (const RigError& e) {
         return finish(e.what());
