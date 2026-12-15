@@ -206,3 +206,17 @@ check = "frame"
 frames = 30
 psg = 30
 
+# About 10 seconds of music, over and over, for hearing the console's sound: on HDMI, `rig-run`'s
+# sms-hdmi plays it on a board (harness/golden/sms_hdmi_crc32.txt) while the capture dongle
+# records it. Its frame is checked at frame 600, partway through its second time round.
+[[rom]]
+id = "rs-tune"
+source = "sms-roms"
+path = "tune.sms"
+sha256 = "bfce451d3d0a572450a7e2b781318ebfede9248d44d57f59fa6f4427a3ca65f8"
+model = "sms"
+needs = "vdp, psg"
+covers = "A tune on the PSG: a lead on tone 0 with a decaying volume, a bass on tone 1, white noise hits, and the screen's colour changing at each note"
+check = "frame"
+frames = 600
+
