@@ -275,7 +275,11 @@ module cpu_z80 #(
     logic [15:0] alu_r, idr, cbr;  // the 8-bit ALU's, INC/DEC's and the CB unit's {result, flags}
     logic [23:0] a16_r;            // ADD/ADC/SBC HL's
     logic [2:0]  alu_sel;
-    logic [7:0]  alu_a, alu_v, id_v, cb_v;
+    logic [7:0]  alu_a, alu_v, id_v;
+    // Kept as a net: without it GowinSynthesis 1.9.11.03 built the CB unit's result once for the
+    // bus write (CB (HL), DD CB), where a register operand never reaches it, and then wrote that
+    // into the register for CB r: RLC, RL, SLA and SLL r lost the register's bit 0 (testroms/sms/cb).
+    logic [7:0]  cb_v /* synthesis syn_keep = 1 */;
     logic [4:0]  cb_o;
     logic [1:0]  cb_xy;
     logic [15:0] ixd, pcrel, pc1, wz_pm, nn, nn_inc, rp_pm, bcx, bcx_pm, hl_pm, de_pm,
