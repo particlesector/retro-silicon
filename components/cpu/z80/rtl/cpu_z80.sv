@@ -84,12 +84,14 @@ module cpu_z80 #(
     localparam logic [1:0] P_NONE = 2'd0, P_CB = 2'd1, P_ED = 2'd2;
     logic [2:0]  ty;         // this M-cycle's type
     logic [3:0]  tc, tl;     // its T-state, and its last
+    logic [3:0]  ext;        // its T-states added to the bus cycle's own (tl comes from ty and this)
     logic [3:0]  mc;         // the step within the instruction: 0 after its (last) fetch; 8-14 shared steps
     logic [7:0]  op;         // opcode
     logic [1:0]  pfx;        // CB or ED prefix
     logic [1:0]  xy;         // DD or FD prefix: HL is IX (1) or IY (2)
     logic        ddcb;       // DD CB d op or FD CB d op
     logic [7:0]  dl;         // the last byte read
+    logic [7:0]  opc_r;      // the opcode the step decodes: dl in M1 (mc 0), else op; kept with them
     logic [7:0]  tmp;        // an operand's low byte
     logic [15:0] addr_r;
     logic [7:0]  dout_r;
@@ -240,6 +242,11 @@ module cpu_z80 #(
         endcase
     endfunction
 
+    // The M-cycle's last T-state. Kept as its added T-states and summed here,
+    // from registers, rather than summed at the step: there the sum would
+    // follow the whole instruction decode, the slowest path in the core.
+    assign tl = base(ty) + ext - 4'd1;
+
     // ------------------------------------------------------------ the step
 
     // At the end of each M-cycle, the step runs the instruction on and plans
@@ -305,7 +312,7 @@ module cpu_z80 #(
 
     always_comb begin
         // Fields and register views.
-        opc = mc == 4'd0 ? dl : op;
+        opc = opc_r;  // mc == 0 ? dl : op, from its own register: a mux there began the slowest paths
         y = opc[5:3];
         z = opc[2:0];
         pp = opc[5:4];
@@ -376,7 +383,7 @@ module cpu_z80 #(
 
         g_n = g; s_n = s; sp_n = sp; pc_n = pc; wz_n = wz; ri_n = ri_; rr_n = rr;
         iff1_n = iff1; iff2_n = iff2; im_n = im; halt_n = halt_r;
-        op_n = mc == 4'd0 ? dl : op;
+        op_n = opc;
         pfx_n = pfx; xy_n = xy; ddcb_n = ddcb; tmp_n = tmp; intm_n = intm;
         q_n = q; p_n = p; eil_n = eil; fw_n = fw;
         n_ty = T_NONE; n_addr = addr_r; n_dout = dout_r; n_ext = 4'd1; n_mc = mc + 4'd1;
@@ -995,6 +1002,8 @@ module cpu_z80 #(
     // ------------------------------------------------------------ registers
 
     logic step;
+    logic [7:0] dl_nx;  // dl after this clock
+    assign dl_nx = strobe && !wr ? din : dl;
     assign step = ce && !wait_t && tc == tl;
 
     always_ff @(posedge clk) begin
@@ -1005,9 +1014,9 @@ module cpu_z80 #(
             ri_ <= 8'd0; rr <= 8'd0;
             iff1 <= 1'b0; iff2 <= 1'b0; im <= 2'd0;
             q <= 8'd0; p <= 1'b0; eil <= 1'b0; halt_r <= 1'b0;
-            ty <= T_FETCH; tc <= 4'd0; tl <= 4'd3; mc <= 4'd0;
+            ty <= T_FETCH; tc <= 4'd0; ext <= 4'd0; mc <= 4'd0;
             op <= 8'd0; pfx <= P_NONE; xy <= 2'd0; ddcb <= 1'b0;
-            dl <= 8'd0; tmp <= 8'd0; addr_r <= 16'h0000; dout_r <= 8'd0;
+            dl <= 8'd0; opc_r <= 8'd0; tmp <= 8'd0; addr_r <= 16'h0000; dout_r <= 8'd0;
             fw <= 1'b0; intm <= I_NONE; nmi_pend <= 1'b0; nmi_prev <= 1'b0;
         end else if (SAVE_STATE && st_we) begin
             case (st_addr)
@@ -1018,9 +1027,16 @@ module cpu_z80 #(
                 4'd4: {g[XH], g[XL], g[YH], g[YL]} <= st_wdata;
                 4'd5: {sp, pc} <= st_wdata;
                 4'd6: {wz, ri_, rr} <= st_wdata;
-                4'd7: {addr_r, op, dl} <= st_wdata;
+                4'd7: begin
+                    {addr_r, op, dl} <= st_wdata;
+                    opc_r <= mc == 4'd0 ? st_wdata[7:0] : st_wdata[15:8];
+                end
                 4'd8: {tmp, dout_r, q, im, iff1, iff2, p, eil, halt_r, fw} <= st_wdata;
-                4'd9: {ty, tc, tl, mc, pfx, xy, ddcb, intm, nmi_pend, nmi_prev} <= st_wdata[23:0];
+                4'd9: begin
+                    {ty, tc, mc, pfx, xy, ddcb, intm, nmi_pend, nmi_prev} <= {st_wdata[23:17], st_wdata[12:0]};
+                    ext <= st_wdata[16:13] - base(st_wdata[23:21]) + 4'd1;  // the word holds tl
+                    opc_r <= st_wdata[12:9] == 4'd0 ? dl : op;
+                end
                 default: ;
             endcase
         end else if (ce) begin
@@ -1029,6 +1045,9 @@ module cpu_z80 #(
             if (nmi && !nmi_prev) nmi_pend <= 1'b1;
             if (!wait_t) begin
                 if (strobe && !wr) dl <= din;
+                // opc_r follows dl, op and mc as they change here.
+                if (tc == tl) opc_r <= n_mc == 4'd0 ? dl_nx : op_n;
+                else if (mc == 4'd0) opc_r <= dl_nx;
                 if (ty == T_FETCH && tc == 4'd1 && intm == I_NONE && !halt_r) pc <= pc1;
                 if ((ty == T_FETCH && tc == 4'd1) || (ty == T_INTA && tc == 4'd3)) addr_r <= {ri_, rr};
                 if ((ty == T_FETCH && tc == 4'd2) || (ty == T_INTA && tc == 4'd4)) rr[6:0] <= rr[6:0] + 7'd1;
@@ -1037,7 +1056,7 @@ module cpu_z80 #(
                     iff1 <= iff1_n; iff2 <= iff2_n; im <= im_n; halt_r <= halt_n;
                     q <= q_n; p <= p_n; eil <= eil_n; fw <= fw_n;
                     op <= op_n; pfx <= pfx_n; xy <= xy_n; ddcb <= ddcb_n; tmp <= tmp_n; intm <= intm_n;
-                    ty <= n_ty; tc <= 4'd0; tl <= base(n_ty) + n_ext - 4'd1;
+                    ty <= n_ty; tc <= 4'd0; ext <= n_ext;
                     addr_r <= n_addr; dout_r <= n_dout; mc <= n_mc;
                 end else begin
                     tc <= tc + 4'd1;

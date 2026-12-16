@@ -55,9 +55,10 @@ rs_board_bitstream(console_gb BUILD ${build} VENDOR gowin-eda COMPONENT console_
                    SDC nes.sdc
                    OPTIONS timing_driven=1 place_option=2 route_option=2)
 # The Master System (rtl/sms_top.sv): its cartridge's ROM in the SDRAM module (sms_sdram), on the
-# NES's clocks (nes.sdc) and pins.
+# NES's clocks (nes.sdc) and pins. Placement algorithm 3: with algorithm 2 its routing ran for
+# over an hour without finishing, and 3 places the system clock at 47.5 MHz, 28% over it.
 get_property(sms_id GLOBAL PROPERTY RS_SMS_BUILD_ID)
 rs_board_bitstream(console_sms BUILD ${build} VENDOR gowin-eda COMPONENT console_sms_top TOP sms_top CST nes.cst
                    PARAMS BUILD_ID=${sms_id}
                    SDC nes.sdc
-                   OPTIONS timing_driven=1 place_option=2 route_option=2)
+                   OPTIONS timing_driven=1 place_option=3 route_option=2)
