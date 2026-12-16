@@ -2,6 +2,7 @@
 # of the PSG's mix at each of its ticks since reset (sms_sys's register 30). Written by
 # systems/master-system's sms_roms_test (RS_SMS_AUDIO_OUT); the boards must give the same.
 rs-psg 30 0x37976769
+rs-tune 600 0xe3f354f4
 suite-menu 300 0x16db36a4
 suite-sysinfo 460 0x32d5e470
 vdptest-cycles 522 0xf3c6f493
