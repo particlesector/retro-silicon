@@ -220,3 +220,18 @@ covers = "A tune on the PSG: a lead on tone 0 with a decaying volume, a bass on 
 check = "frame"
 frames = 600
 
+
+# Every CB-prefixed instruction and the accumulator rotates, through CRCs drawn as a picture
+# (testroms/sms/cb.asm). ZEXALL covers them too, but a board's zex check stops long before its
+# shift and rotate tests; this one runs in a frame check.
+[[rom]]
+id = "rs-cb"
+source = "sms-roms"
+path = "cb.sms"
+sha256 = "99e392039c7d3186d9eaf327e759a5197e45916cfcd9aea55a7eb2771cb5bf25"
+model = "sms"
+needs = "cpu, vdp"
+covers = "Every CB instruction (rotates and shifts, BIT, RES, SET) on B, C, D, E, H, L, A and (HL), every DD CB and FD CB instruction on (IX+d) and (IY+d), the undocumented ones that also write a register included, and RLCA, RRCA, RLA and RRA; each on 8 values with F at $00 and $FF, its registers, flags and memory byte through a CRC for each of 9 groups"
+check = "frame"
+frames = 360
+override = { mesen = "0xe78673ce", crc = "0xbad03a40", result = "-", why = "MesenCE takes flags 3 and 5 of DD CB / FD CB d 40-7F's undocumented encodings (z other than 6) from the byte read, not from WZ's high byte as for z = 6; SingleStepTests' FD CB cases and Gearsystem take WZ's, and the frames differ only in the FD CB 40-7F row" }
