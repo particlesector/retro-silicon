@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "Vsms_cart_top.h"
+#include "rig/sms.hpp"
 
 namespace {
 
@@ -184,7 +185,7 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
         const std::vector<std::pair<long, uint8_t>>& input = {}, const std::set<long>& want = {}) {
     auto ctx = std::make_unique<VerilatedContext>();
     auto m = std::make_unique<Vsms_cart_top>(ctx.get());
-    int log2 = 14;
+    int log2 = 13;
     while ((size_t{1} << log2) < image.size()) log2++;
     std::vector<uint8_t> rom(size_t{1} << log2, 0xFF);
     std::copy(image.begin(), image.end(), rom.begin());
@@ -202,6 +203,7 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
 
     Run r;
     m->rom_log2 = static_cast<uint8_t>(log2);
+    m->mapper = rig::sms::mapper_for(image);
     m->keys = 0;
     m->keys2 = 0;
     m->ce_m = 0;
@@ -301,9 +303,13 @@ std::string tail(const std::string& s, size_t n = 600) { return s.size() > n ? "
 } // namespace
 
 TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
-    if (!fs::exists(fs::path(RS_TESTROMS) / "flubba-vdp")) SKIP("test ROMs not found: run testroms/fetch.py");
+    // RS_SMS_GOLDEN_LIST=<file> with RS_SMS_ROMS=<dir> runs another list's frame checks instead (games,
+    // say, with no needs and no sound to check), to dump their frames (RS_SMS_DUMP) beside MesenCE's.
+    const char* other = std::getenv("RS_SMS_GOLDEN_LIST");
+    const fs::path roms = other && std::getenv("RS_SMS_ROMS") ? fs::path(std::getenv("RS_SMS_ROMS")) : fs::path(RS_TESTROMS);
+    if (!other && !fs::exists(roms / "flubba-vdp")) SKIP("test ROMs not found: run testroms/fetch.py");
     auto needs = read_needs(RS_SMS_MANIFEST);
-    auto golden = read_golden(RS_SMS_GOLDEN, needs);
+    auto golden = read_golden(other ? other : RS_SMS_GOLDEN, needs);
     std::string only = std::getenv("RS_SMS_ONLY") ? std::string(",") + std::getenv("RS_SMS_ONLY") + "," : "";
     const char* dump = std::getenv("RS_SMS_DUMP");
 
@@ -320,7 +326,7 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
     std::vector<std::thread> pool;
     for (size_t i = 0; i < keys.size(); i++)
         pool.emplace_back([&, i] {
-            std::ifstream f(fs::path(RS_TESTROMS) / keys[i].first, std::ios::binary);
+            std::ifstream f(roms / keys[i].first, std::ios::binary);
             std::vector<uint8_t> image((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
             std::set<long> want;
             long last = 0;
@@ -369,7 +375,7 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
             CHECK(f.lines == g.lines);
             CHECK(f.crc == g.crc);
             audio_got[g.id] = {g.frames, f.sound};
-            if (!audio_out) {
+            if (!audio_out && !other) {
                 auto a = audio_golden.find(g.id);
                 CHECK(a != audio_golden.end());
                 if (a != audio_golden.end()) {
@@ -378,7 +384,7 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
                 }
             }
         }
-    if (audio_out && only.empty()) {
+    if (audio_out && only.empty() && !other) {
         std::ofstream o(audio_out);
         o << "# The sound's CRC-32 at each frame-checked ROM's golden frame, from the sim: id, the frame, the CRC\n"
              "# of the PSG's mix at each of its ticks since reset (sms_sys's register 30). Written by\n"

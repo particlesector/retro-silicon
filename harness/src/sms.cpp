@@ -59,16 +59,25 @@ uint32_t Console::get32(uint32_t reg) {
 }
 void Console::hold_reset() { put32(kCtrl, 2, 1); }
 
-std::optional<std::string> Console::load(const std::vector<uint8_t>& rom) {
-    int log2 = 14;
+Mapper mapper_for(const std::vector<uint8_t>& rom) {
+    if (rom.size() > 0x8000) {
+        const uint32_t sum = rom[0x7FE6] | rom[0x7FE7] << 8, complement = rom[0x7FE8] | rom[0x7FE9] << 8;
+        if (sum + complement == 0x10000) return kCodemasters;
+    }
+    return rom.size() <= 0xC000 ? kNoMapper : kSega;
+}
+
+std::optional<std::string> Console::load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav) {
+    int log2 = 13;
     while ((size_t{1} << log2) < rom.size()) log2++;
     if (log2 > c_.peek(kRegs + kRomRoom, 1)[0]) return std::string(kNoRoom);
-    put32(kRomLog2, static_cast<uint32_t>(log2), 1);
+    put32(kRomLog2, static_cast<uint32_t>(log2) | static_cast<uint32_t>(mapper_for(rom)) << 8, 2);
     std::vector<uint8_t> padded(rom);
     padded.resize(size_t{1} << log2, 0xFF);
     const std::vector<uint8_t>& image = padded;
-    const std::vector<uint8_t> ram(kCartRamSize, 0);
-    for (auto [addr, data, what] : {std::tuple{kCart, &image, "cartridge"}, std::tuple{kCartRam, &ram, "cartridge RAM"}}) {
+    std::vector<uint8_t> ram(kCartRamSize, 0);
+    if (sav) std::copy_n(sav->begin(), std::min(sav->size(), ram.size()), ram.begin());
+    for (auto [addr, data, what] : {std::tuple{kCart, &image, "cartridge"}, std::tuple{kCartRam, static_cast<const std::vector<uint8_t>*>(&ram), "cartridge RAM"}}) {
         c_.write(addr, *data);
         Crc32 want;
         want.update(*data);
@@ -167,6 +176,9 @@ std::vector<Golden> load_golden(const std::string& file) {
         g.crc = static_cast<uint32_t>(std::stoul(crc, nullptr, 16));
         g.path = spaces(g.path);
         for (std::string extra; s >> extra;) {
+            if (extra == "again") g.again = true;
+            if (extra.rfind("sav=", 0) == 0) g.sav = spaces(extra.substr(4));
+            if (extra.rfind("savcrc=", 0) == 0) g.savcrc = static_cast<uint32_t>(std::stoul(extra.substr(7), nullptr, 16));
             if (extra.rfind("input=", 0) != 0) continue;
             std::istringstream in(extra.substr(6));
             for (std::string item; std::getline(in, item, ',');) {
@@ -345,7 +357,7 @@ std::map<std::string, AudioGolden> load_audio_golden(const std::string& file) {
 }
 
 TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom, std::optional<uint32_t> build_id,
-                      std::optional<AudioGolden> audio) {
+                      std::optional<AudioGolden> audio, const std::vector<uint8_t>* sav) {
     TestResult r;
     r.name = g.id;
     auto t0 = std::chrono::steady_clock::now();
@@ -372,18 +384,30 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
         if (build_id && info.build_id != *build_id)
             return finish("build ID " + hex(info.build_id, 8) + ", expected " + hex(*build_id, 8) +
                           ": the wrong bitstream is loaded");
-        sms.hold_reset();
-        if (auto e = sms.load(rom)) return finish(*e);
-        r.bytes = rom.size();
-        sms.set_keys(0);
         // The system stops at each frame the script changes the keys at (as sms_roms_test changes
         // them, once that many frames have ended), then at the golden frame.
-        for (auto [at, keys] : g.input) {
-            if (at >= g.frames) break;
-            if (at > 0) sms.run_to_frame(at);
-            sms.set_keys(keys);
+        auto play = [&] {
+            sms.set_keys(0);
+            for (auto [at, keys] : g.input) {
+                if (at >= g.frames) break;
+                if (at > 0) sms.run_to_frame(at);
+                sms.set_keys(keys);
+            }
+            sms.run_to_frame(g.frames);
+        };
+        // The cartridge's RAM: from `sav`, or with `again` what a first run to the golden frame left.
+        std::vector<uint8_t> ram_in;
+        if (sav) ram_in = *sav;
+        if (g.again) {
+            sms.hold_reset();
+            if (auto e = sms.load(rom, &ram_in)) return finish(*e);
+            play();
+            ram_in = sms.cart_ram();
         }
-        sms.run_to_frame(g.frames);
+        sms.hold_reset();
+        if (auto e = sms.load(rom, sav || g.again ? &ram_in : nullptr)) return finish(*e);
+        r.bytes = rom.size();
+        play();
         const uint32_t got = sms.frames();
         r.crc32 = sms.frame_crc();
         const int lines = sms.frame_lines();
@@ -392,7 +416,20 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
             return finish("stopped at frame " + std::to_string(got) + ", not " + std::to_string(g.frames));
         if (lines != g.lines)
             return finish(std::to_string(lines) + " active lines, MesenCE's " + std::to_string(g.lines));
-        if (r.crc32 != g.crc) return finish("frame CRC " + hex(r.crc32, 8) + ", MesenCE's " + hex(g.crc, 8));
+        // The frame and the cartridge RAM are each reported: a save can come out right in a frame
+        // that differs, and the other way round.
+        std::string bad;
+        if (r.crc32 != g.crc) bad = "frame CRC " + hex(r.crc32, 8) + ", MesenCE's " + hex(g.crc, 8);
+        if (g.savcrc) {
+            Crc32 c;
+            c.update(sms.cart_ram());
+            if (c.value() != *g.savcrc)
+                bad += (bad.empty() ? "" : "; ") + std::string("the cartridge RAM at the end has CRC ") +
+                       hex(c.value(), 8) + ", MesenCE's " + hex(*g.savcrc, 8);
+            else if (!bad.empty())
+                bad += "; the cartridge RAM matches";
+        }
+        if (!bad.empty()) return finish(bad);
         const uint32_t sound = sms.sound_crc();
         r.audio_crc32 = sound;
         if (audio && (audio->frames != g.frames || audio->crc != sound))

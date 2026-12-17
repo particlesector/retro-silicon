@@ -90,6 +90,7 @@ module sms_sys #(
     logic [6:0]  keys;        // 24: controller 1 and Pause, 1 pressed (sms's `keys`)
     logic [5:0]  keys2;       // 25: controller 2
     logic [4:0]  rom_log2;    // 50: the cartridge's ROM's size, log2
+    logic [1:0]  mapper;      // 51: its mapper, 0 Sega's, 1 Codemasters', 2 none (sms_cart)
 
     wire rst = por_rst || ctrl[1];
     logic        vid_pace;    // 34: keep pace with the display
@@ -171,7 +172,7 @@ module sms_sys #(
     sms_cart u_cart (
         .clk, .rst,
         .addr(cart_addr), .wr(cart_wr), .hi_wr(cart_hi_wr), .wdata(cart_wdata), .rdata(cart_rdata), .hi(cart_hi),
-        .rom_log2, .rom_addr(rom_full), .rom_q,
+        .rom_log2, .mapper, .rom_addr(rom_full), .rom_q,
         .sh_we(rst && sh_cram && s_we && !s_ack), .sh_addr(s_addr[14:0]), .sh_wdata(s_wdata),
         .sh_sel(rst || at_limit), .sh_q(cart_sh));
 
@@ -310,7 +311,7 @@ module sms_sys #(
             5'h11: reg_q = byte_of({16'd0, v_over}, r[1:0]);
             5'h12: reg_q = byte_of(pcm_crc, r[1:0]);
             5'h13: reg_q = byte_of(pcm_n, r[1:0]);
-            5'h14: reg_q = byte_of({27'd0, rom_log2}, r[1:0]);
+            5'h14: reg_q = byte_of({14'd0, mapper, 11'd0, rom_log2}, r[1:0]);
             5'h15: reg_q = byte_of(waits, r[1:0]);
             default: ;
         endcase
@@ -327,6 +328,7 @@ module sms_sys #(
             keys       <= '0;
             keys2      <= '0;
             rom_log2   <= 5'd15;
+            mapper     <= 2'd0;
             sh_wait    <= 1'b0;
             vid_pace   <= 1'b0;
             vcap_frame <= '0;
@@ -355,6 +357,7 @@ module sms_sys #(
                         5'h0D: if (r[1:0] == 2'd0) vid_pace <= VIDEO && s_wdata[0];
                         5'h0E: vcap_frame <= set_byte(vcap_frame, r[1:0], s_wdata);
                         5'h14: if (r[1:0] == 2'd0) rom_log2 <= s_wdata[4:0];
+                               else if (r[1:0] == 2'd1) mapper <= s_wdata[1:0];
                         default: ;
                     endcase
             end

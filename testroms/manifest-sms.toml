@@ -235,3 +235,15 @@ covers = "Every CB instruction (rotates and shifts, BIT, RES, SET) on B, C, D, E
 check = "frame"
 frames = 360
 override = { mesen = "0xe78673ce", crc = "0xbad03a40", result = "-", why = "MesenCE takes flags 3 and 5 of DD CB / FD CB d 40-7F's undocumented encodings (z other than 6) from the byte read, not from WZ's high byte as for z = 6; SingleStepTests' FD CB cases and Gearsystem take WZ's, and the frames differ only in the FD CB 40-7F row" }
+
+# The Codemasters mapper: no Master System game on hand uses it (the Game Gear's Codemasters games do).
+[[rom]]
+id = "rs-cm"
+source = "sms-roms"
+path = "cm.sms"
+sha256 = "a94bd811d39984c77ee2c69572934365fe1ae44e0d8856647e549b0de667095b"
+model = "sms"
+needs = "cpu, vdp"
+covers = "The Codemasters mapper, which the header's checksum and complement at $7FE6 select: each slot's bank by a write to $0000, $4000 or $8000, the banks from reset (0, 1, 0), wrapping at the ROM's size, all of slot 0 banked (its first 1 KB too), and $FFFF only the console's work RAM; ten values read, shown as rows of blocks on a green background when all are right"
+check = "frame"
+frames = 60

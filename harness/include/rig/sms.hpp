@@ -48,9 +48,17 @@ enum Reg : uint32_t {
     kVideoOverrun = 0x44,  // 2 bytes, read-only: lines overwritten before they were shown
     kPcmCrc = 0x48,      // 4 bytes, read-only, with VIDEO: the CRC-32 of the sample pairs sent to HDMI
     kPcmCount = 0x4C,    // 4 bytes, read-only, with VIDEO: sample pairs sent since reset
-    kRomLog2 = 0x50,     // the cartridge's ROM's size, log2 (14 to 22): its banks wrap there
+    kRomLog2 = 0x50,     // the cartridge's ROM's size, log2 (13 to 22): its banks wrap there
+    kMapper = 0x51,      // the cartridge's mapper (Mapper)
     kWaits = 0x54,       // 4 bytes, read-only, with ROM_EXT: clocks the CPU has waited on the ROM since reset
 };
+
+// sms_cart's mappers.
+enum Mapper : uint8_t { kSega = 0, kCodemasters = 1, kNoMapper = 2 };
+// The mapper for a ROM, as MesenCE picks it: Codemasters' for a ROM over 32 KB whose header has their
+// checksum and its complement at $7FE6-$7FE9 (adding to $10000), no mapper for a ROM of 48 KB or less,
+// and Sega's for the rest. MesenCE's few MSX and Korean mappers, by the ROM's CRC, aren't here.
+Mapper mapper_for(const std::vector<uint8_t>& rom);
 
 enum Status : uint8_t { kStopped = 1, kRunning = 2, kSdscStop = 4, kHalted = 8, kVideoCrcValid = 16 };
 
@@ -68,10 +76,11 @@ public:
     explicit Console(shell::Client& c) : c_(c) {}
 
     void hold_reset();
-    // Writes the cartridge's ROM (filled with $FF to its power-of-2 size, 16 KB at least) and its
-    // RAM (0s, as MesenCE's RAM starts), sets the ROM's size, and checks they read back; an error
-    // message if they don't. A ROM bigger than the system's room gives kNoRoom.
-    std::optional<std::string> load(const std::vector<uint8_t>& rom);
+    // Writes the cartridge's ROM (filled with $FF to its power-of-2 size, 8 KB at least) and its
+    // RAM (0s, as MesenCE's RAM starts, or `sav`, a battery save, from its start), sets the ROM's
+    // size and its mapper (mapper_for), and checks they read back; an error message if they don't.
+    // A ROM bigger than the system's room gives kNoRoom.
+    std::optional<std::string> load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav = nullptr);
     static constexpr const char* kNoRoom = "the system has no room for this cartridge";
     void set_keys(uint8_t keys, uint8_t keys2 = 0);
     void stop_frame(uint32_t n);
@@ -124,6 +133,9 @@ struct Golden {
     std::string path;     // under the test-ROM directory, %20 as a space
     // The input script: the keys (kKeys's bits) held from each frame ended on.
     std::vector<std::pair<uint32_t, uint8_t>> input;
+    bool again = false;              // run twice, the second time from the cartridge RAM the first left
+    std::string sav;                 // or power up with this battery save (beside the ROM; sav=)
+    std::optional<uint32_t> savcrc;  // the cartridge RAM's CRC-32 (32 KB) at the end
 };
 constexpr uint32_t kMargin = 30;  // sms_frames.py's frames from a result to its golden frame
 std::vector<Golden> load_golden(const std::string& file);
@@ -160,10 +172,13 @@ std::map<std::string, AudioGolden> load_audio_golden(const std::string& file);
 
 // A frame check (a check "frame" line): the ROM from power-up with its input script, to the golden
 // frame, whose CRC-32 and active lines must be MesenCE's (the result's CRC32 is the frame's). Given
-// `audio`, the sound's CRC there must be audio->crc (the result's audio CRC32 is the sound's).
+// `audio`, the sound's CRC there must be audio->crc (the result's audio CRC32 is the sound's). The
+// cartridge's RAM starts from `sav` (the file g.sav names) or, with g.again, from what a first run to
+// the golden frame left, as MesenCE keeps a battery save between runs; with g.savcrc, the RAM must
+// end with that CRC.
 TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& rom,
                       std::optional<uint32_t> build_id = std::nullopt,
-                      std::optional<AudioGolden> audio = std::nullopt);
+                      std::optional<AudioGolden> audio = std::nullopt, const std::vector<uint8_t>* sav = nullptr);
 
 // A frame check on HDMI: as frame_test, its input script without pacing, then keeping pace with
 // the display to the golden frame, whose display frame's video CRC it returns (the result's CRC32).

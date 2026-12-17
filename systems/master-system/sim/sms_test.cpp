@@ -63,13 +63,14 @@ public:
     std::vector<Window> windows;
     long vid_mismatch = 0;
 
-    explicit Bench(std::vector<uint8_t> image) : ctx(std::make_unique<VerilatedContext>()),
+    explicit Bench(std::vector<uint8_t> image, int mapper = 0) : ctx(std::make_unique<VerilatedContext>()),
                                                  m(std::make_unique<Vsms_cart_top>(ctx.get())) {
-        int log2 = 14;
+        int log2 = 13;
         while ((size_t{1} << log2) < image.size()) log2++;
         rom.assign(size_t{1} << log2, 0xFF);
         std::copy(image.begin(), image.end(), rom.begin());
         m->rom_log2 = static_cast<uint8_t>(log2);
+        m->mapper = static_cast<uint8_t>(mapper);
         m->rst = 1;
         m->sh_sel = 1;
         m->sh_we = 1;
@@ -203,6 +204,69 @@ TEST_CASE("Master System: the Sega mapper's slots and RAM") {
     b.run();
     REQUIRE(b.stopped);
     CHECK(b.out == bytes({1, 2, 5, 3, 1, 9, 6, 0xEE, 0x5A, 0, 0x5A, 1, 0xAB, 0xA5, 0, 0x77, 0xAB}));
+}
+
+TEST_CASE("Master System: the Codemasters mapper's slots") {
+    // 128 KB: bank n filled with n, but bank 0, which holds the program, and bank 6, a copy of bank 0
+    // but for its byte $03FF (the program runs on when slot 0 takes bank 6).
+    std::vector<uint8_t> rom(0x20000);
+    for (size_t i = 0x4000; i < rom.size(); i++) rom[i] = static_cast<uint8_t>(i >> 14);
+    Asm p;
+    p.peek(0x4400).peek(0x8400);                                      // 1, 0 from reset (banks 0, 1, 0)
+    p.ld_a(5).ld_mem_a(0x8000).peek(0x8400);                          // slot 2: 5
+    p.ld_a(3).ld_mem_a(0x4000).peek(0x4400);                          // slot 1: 3
+    p.ld_a(9).ld_mem_a(0x8000).peek(0x8400);                          // 9 wraps to 1 in 8 banks
+    p.ld_a(2).ld_mem_a(0xFFFF).peek(0x8400);                          // $FFFF isn't a register here: 1
+    p.ld_a(6).ld_mem_a(0x0000).peek(0x03FF);                          // slot 0 whole, its first 1 KB too: $66
+    p.ld_a(0).ld_mem_a(0x0000).peek(0x03FF);                          // bank 0 again: $EE
+    p.ld_a(0x08).ld_mem_a(0xFFFC).ld_a(0x5A).ld_mem_a(0x8000).peek(0x8400);  // no Sega RAM: bank $5A & 7, 2
+    p.stop();
+    REQUIRE(p.b.size() < 0x3FF);
+    std::copy(p.b.begin(), p.b.end(), rom.begin());
+    rom[0x3FF] = 0xEE;
+    for (size_t i = 0x400; i < 0x4000; i++) rom[i] = 0;
+    std::copy(rom.begin(), rom.begin() + 0x4000, rom.begin() + 6 * 0x4000);
+    rom[6 * 0x4000 + 0x3FF] = 0x66;
+    Bench b(rom, 1);
+    b.run();
+    REQUIRE(b.stopped);
+    CHECK(b.out == bytes({1, 0, 5, 3, 1, 1, 0x66, 0xEE, 2}));
+}
+
+TEST_CASE("Master System: a cartridge without a mapper (48 KB or less)") {
+    // 32 KB: $0000-$BFFF is the ROM from its start, wrapping at its size; writes to $FFFC-$FFFF bank
+    // nothing and map no RAM.
+    std::vector<uint8_t> rom(0x8000);
+    for (size_t i = 0x4000; i < rom.size(); i++) rom[i] = 1;
+    Asm p;
+    p.peek(0x4400).peek(0x8400);                                      // 1, then the ROM's $0400: $44
+    p.ld_a(1).ld_mem_a(0xFFFF).peek(0x8400);                          // still $44
+    p.ld_a(0).ld_mem_a(0xFFFE).peek(0x4400);                          // still 1
+    p.ld_a(0x08).ld_mem_a(0xFFFC).ld_a(0x5A).ld_mem_a(0x8400).peek(0x8400);  // no RAM: $44
+    p.peek(0xFFFC);                                                   // work RAM took the write: 8
+    p.stop();
+    REQUIRE(p.b.size() < 0x400);
+    std::copy(p.b.begin(), p.b.end(), rom.begin());
+    rom[0x400] = 0x44;
+    Bench b(rom, 2);
+    b.run();
+    REQUIRE(b.stopped);
+    CHECK(b.out == bytes({1, 0x44, 0x44, 1, 0x44, 8}));
+}
+
+TEST_CASE("Master System: an 8 KB cartridge, mirrored every 8 KB") {
+    // As MesenCE maps it: an 8 KB ROM (no mapper) shows at $2000, $4000 and on, not padded to 16 KB.
+    std::vector<uint8_t> rom(0x2000);
+    Asm p;
+    p.peek(0x0400).peek(0x2400).peek(0x6400).peek(0xA400);   // $44 each time
+    p.stop();
+    REQUIRE(p.b.size() < 0x400);
+    std::copy(p.b.begin(), p.b.end(), rom.begin());
+    rom[0x400] = 0x44;
+    Bench b(rom, 2);
+    b.run();
+    REQUIRE(b.stopped);
+    CHECK(b.out == bytes({0x44, 0x44, 0x44, 0x44}));
 }
 
 TEST_CASE("Master System: the cartridge's slot and I/O off (port $3E)") {

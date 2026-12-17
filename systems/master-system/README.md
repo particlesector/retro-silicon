@@ -1,6 +1,6 @@
 # Master System
 
-The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM.
+The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM, Codemasters' mapper, or no mapper.
 
 Module `sms`. **In progress** (S5 of the rig's Master System roadmap). ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM. FluBBa's SMS VDP Test and sverx's SMS Test Suite give MesenCE's frames, and the PSG has MesenCE's state at every write of our own PSG test ROM (below).
 
@@ -16,7 +16,7 @@ The Master System has no wait states, so the CPU's `wait_req` is low.
 - **`START_CYCLE` = 3:** the VDP starts at dot 3 of line 0 (MesenCE's comment puts its own at 1, from the CPU's start), so the counters the CPU reads come out as MesenCE's.
 - **/INT a T-state late:** the VDP's interrupt reaches the CPU a T-state after it rises, keeping it as far from the port accesses as MesenCE has it. Without it, the misc page's two "IRQ HCount" tests fail.
 
-`CPU_PHASE` and `DOT_PHASE` pick the master tick each T-state and dot falls on; 0 for both matches. MesenCE starts its VDP at a random line (0 to 200) each run. Here it starts at line 0 (`START_LINE`), and the golden frames are pictures that don't depend on the start.
+`CPU_PHASE` and `DOT_PHASE` pick the master tick each T-state and dot falls on; 0 for both matches. MesenCE starts its VDP at a random line (0 to 200) each run, and with no BIOS its Z80 as a BIOS leaves it (R 29, SP $DFF0). Here the VDP starts at line 0 (`START_LINE`) and the Z80 as the chip resets, and `sms_frames.py` starts MesenCE the same way: the test ROMs' frames don't depend on the start, but a game that seeds its random numbers from timing or R does.
 
 ## The memory map
 
@@ -83,7 +83,16 @@ The rest matches what MesenCE does without a BIOS, so the golden frames match:
 
 ## The cartridge (`sms_cart`)
 
-This is Sega's mapper: the 315-5235, plus the 315-5208 and 315-5365, which work alike. Three 16 KB slots hold the ROM, and there is up to 32 KB of RAM in two 16 KB banks. Its registers are write-only:
+Three 16 KB slots hold the ROM, banked by one of three mappers (`mapper`). The host picks it as MesenCE does (`rig::sms::mapper_for`):
+- **Codemasters' (1)** for a ROM over 32 KB whose header has Codemasters' checksum at `$7FE6` and its complement at `$7FE8`, adding to $10000;
+- **no mapper (2)** for any other ROM of 48 KB or less;
+- **Sega's (0)** for the rest.
+
+MesenCE's few MSX and Korean mappers, which it picks by the ROM's CRC, aren't here: no game on hand uses them.
+
+### Sega's mapper
+
+This is the 315-5235, plus the 315-5208 and 315-5365, which work alike. There is up to 32 KB of RAM in two 16 KB banks. Its registers are write-only:
 
 | Address | Sets |
 | --- | --- |
@@ -95,6 +104,16 @@ This is Sega's mapper: the 315-5235, plus the 315-5208 and 315-5365, which work 
 - **From reset:** the slots hold banks 0, 1 and 2, and the RAM is unmapped.
 - **Bank numbers** wrap at the ROM's size (`rom_log2`, rounded up to a power of 2).
 - **$FFFC's other bits** do nothing, as in MesenCE: bit 7 (ROM writes) and bits 1-0 (the bank shift). No known game uses them.
+
+### Codemasters' mapper
+
+A write anywhere in `$0000-$3FFF`, `$4000-$7FFF` or `$8000-$BFFF` sets that slot's bank, as MesenCE decodes it; the games write `$0000`, `$4000` and `$8000`. All of slot 0 banks, its first 1 KB included. From reset the slots hold banks 0, 1 and 0. Writes to `$FFFC-$FFFF` go only to the console's work RAM. The 8 KB of RAM that one Codemasters game maps at `$A000` (Ernie Els Golf, on the Game Gear) isn't here.
+
+### No mapper
+
+`$0000-$BFFF` is the ROM from its start, wrapping at its size. There are no registers and no RAM.
+
+### The ROM and the RAM
 
 The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes. The RAM is block RAM inside. The host loads and reads it through `sh_*` while the system is held in reset or stopped.
 
@@ -173,24 +192,28 @@ It stops between master ticks, so stopping and starting leave it exactly as if i
 | `0x44` | 2 | Read-only: lines overwritten before they were shown |
 | `0x48` | 4 | Read-only, with `VIDEO`: the CRC-32 of the sample pairs sent to HDMI (left then right, each 16-bit, low byte first) |
 | `0x4C` | 4 | Read-only, with `VIDEO`: the sample pairs sent since reset |
-| `0x50` | 1 | The cartridge's ROM's size, log2 (14 to 22): its banks wrap there |
+| `0x50` | 1 | The cartridge's ROM's size, log2 (13 to 22): its banks wrap there |
+| `0x51` | 1 | The cartridge's mapper: 0 Sega's, 1 Codemasters', 2 none |
 | `0x54` | 4 | Read-only, with `ROM_EXT`: clocks the CPU has waited on the ROM since reset |
 
-The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end. `rig::sms::frame_test` runs a frame check: it stops at each frame the ROM's input script changes the keys at, then at the golden frame, and reads its CRC and lines, and the sound's CRC to check against the sim's (`harness/golden/sms_audio_crc32.txt`). `rig::sms::hdmi_test` runs one on HDMI: the input script without pacing, then keeping pace to the golden frame, and takes the video CRC of the display frame showing it.
+The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end. `rig::sms::frame_test` runs a frame check: it stops at each frame the ROM's input script changes the keys at, then at the golden frame, and reads its CRC and lines, and the sound's CRC to check against the sim's (`harness/golden/sms_audio_crc32.txt`). A golden line can give the cartridge's RAM too, as the Game Boy's do: `sav=` powers up with a battery save (MesenCE's `.sav`, from its start, the rest 0s), `again` runs twice, the second time from the RAM the first run left, as MesenCE keeps a battery save between runs, and `savcrc=` is the CRC-32 of the 32 KB of RAM at the end; a failure reports the frame and the RAM each, as a save can come out right in a frame that differs. `rig::sms::hdmi_test` runs one on HDMI: the input script without pacing, then keeping pace to the golden frame, and takes the video CRC of the display frame showing it.
 
 ## Tests
 
-- **`sms_test`:** small programs report what they read through the SDSC port. Seven tests cover:
+- **`sms_test`:** small programs report what they read through the SDSC port. Eleven tests cover:
   - the state without a BIOS ($AB at `$C000`), work RAM's mirror, the ports that read the open bus, and the VDP's status from reset;
   - the Sega mapper's three slots, with bank wrap and the fixed first 1 KB;
   - its RAM's two banks at `$8000` and at `$C000` with work RAM off;
+  - Codemasters' mapper: its three slots, their banks from reset, all of slot 0 banked, and `$FFFF` not a register;
+  - a cartridge without a mapper: the ROM from its start, wrapping, and no registers or RAM;
+  - an 8 KB cartridge, mirrored every 8 KB as MesenCE maps it (not padded to 16 KB): the same byte at `$0400`, `$2400`, `$6400` and `$A400`;
   - the cartridge's slot and I/O off through port $3E, run from code copied to work RAM;
   - the joypad ports with TH and TR as inputs and as outputs;
   - Pause as one NMI a press;
   - the VDP's 192, 224 and 240-line modes, which no test ROM covers: the V counter's jump and each frame's lines;
   - the display's window in each mode: 240 lines in order, the picture's pixels in its middle.
 - **`sms_roms_test`:** runs each ROM in `testroms/manifest-sms.toml` whose `needs` the system has, against MesenCE's result in `harness/golden/sms_frames_crc32.txt`. A master tick comes every 2 clocks.
-  - **Frame checks:** FluBBa's VDP Test's six pages, sverx's Test Suite's menu and System Info, and our PSG test ROM's (`testroms/sms/psg`, the display off), each run from power-up with its input script to its golden frame, whose CRC-32 and lines must be MesenCE's. The runs that share a ROM and a script run once, on a thread each (about 80 s). `RS_SMS_DUMP=<dir>` writes each frame there, a row a line in hex, for `tools/frame.py --system sms diff` against `sms_frames.py --dump`. The sound's CRC at each golden frame must be `harness/golden/sms_audio_crc32.txt`'s, which `RS_SMS_AUDIO_OUT=<file>` writes instead, after an intended change to the sound; the boards must give the same.
+  - **Frame checks:** FluBBa's VDP Test's six pages, sverx's Test Suite's menu and System Info, and our own test ROMs' (`testroms/sms`), each run from power-up with its input script to its golden frame, whose CRC-32 and lines must be MesenCE's. The runs that share a ROM and a script run once, on a thread each (about 80 s). `RS_SMS_DUMP=<dir>` writes each frame there, a row a line in hex, for `tools/frame.py --system sms diff` against `sms_frames.py --dump`. `RS_SMS_GOLDEN_LIST=<file>` with `RS_SMS_ROMS=<dir>` runs another list's frame checks in the same format instead (games, say), with no needs or sound to check, to dump their frames. The sound's CRC at each golden frame must be `harness/golden/sms_audio_crc32.txt`'s, which `RS_SMS_AUDIO_OUT=<file>` writes instead, after an intended change to the sound; the boards must give the same.
   - **The PSG's state:** for each ROM in `harness/golden/sms_psg_crc32.txt` (`tools/mesen/sms_psg.py`: the manifest's ROMs with `psg`), at each instruction that writes the PSG, the PSG's state as that instruction starts must be MesenCE's: the latch, each tone's register, counter, output bit and volume, the noise register, counter, shift register, its input bit, output and volume. The golden line is the count of writes and the CRC of a line each; `RS_SMS_PSG_DUMP=<dir>` writes the lines, to diff against `sms_psg.py --dump`. All 91 writes of `testroms/sms/psg` match. MesenCE's port-write callbacks don't fire in its test runner, so the script watches for the instructions instead, and its `getState` runs the PSG up to the moment. sverx's Test Suite plays tunes on each channel, but only at a button press, which MesenCE's test runner doesn't apply at the same moment every run, so it isn't a check.
   - **ZEXDOC and ZEXALL:** their text in cartridge RAM must match what the SDSC console printed, end with "Tests complete", and have no " expected " (a test's CRC differing). They must also finish within twice MesenCE's frames.
   - The full runs take about 2.5 and 3 hours (267,420 and 316,800 frames). By default each ROM runs to frame 3,000 instead, about 35 of its 67 tests, and the text so far must show none failing.
@@ -206,7 +229,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
 - **Still to come:**
   - the PSG on the boards: the sound's CRCs and an HDMI recording (S5);
   - the Tang Nano 20K's HDMI capture (S4);
-  - the other mappers (Codemasters and the Korean ones), as games on hand need them;
+  - Codemasters' mapper in its games, which are all Game Gear games here (S7);
   - the Game Gear (S7).
 
 ## References
@@ -219,6 +242,8 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
   - the joypad ports and TH;
   - the state without a BIOS, $AB at `$C000` included;
   - the Sega mapper's fixed 1 KB, and its RAM at `$C000`;
+  - how it picks a mapper, and Codemasters' mapper;
+  - the size of its battery saves (`.sav`: 8, 16 or 32 KB, by what was written);
   - where Pause is sampled;
   - the VDP: its dot schedule of fetches and slots, the counters, the flags and interrupts, the registers and the state without a BIOS.
 - Eric R. Quinn's SDSC debug console (`sdsc.inc` in ZEXALL-SMS's source): ports $FC and $FD and the "suspend emulation" command.

@@ -7,6 +7,7 @@ module sms_cart_top (
     input  logic         rst,
     input  logic         ce_m,
     input  logic [4:0]   rom_log2,
+    input  logic [1:0]   mapper,
     output logic [21:0]  rom_addr,
     input  logic [7:0]   rom_q,
 
@@ -58,7 +59,7 @@ module sms_cart_top (
     sms_cart u_cart (
         .clk, .rst,
         .addr(cart_addr), .wr(cart_wr), .hi_wr(cart_hi_wr), .wdata(cart_wdata), .rdata(cart_rdata), .hi(cart_hi),
-        .rom_log2, .rom_addr, .rom_q,
+        .rom_log2, .mapper, .rom_addr, .rom_q,
         .sh_we, .sh_addr, .sh_wdata, .sh_sel, .sh_q);
 
     wire unused = &{1'b0, cart_en, cart_rd, cpu_next};
