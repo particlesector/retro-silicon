@@ -48,7 +48,9 @@ must come at the manifest's `frames` (a frame check's frame is that).
 MesenCE runs with its own settings, one home folder a job under --home
 (default ~/.cache/retro-silicon/mesen-sms): an export Master System II (the
 315-5246 VDP), NTSC, RAM zeroed at power-up, no FM sound, the standard pads in
-both ports. --dump prints one frame as rows of hex values, for
+both ports; and from the first instruction, the VDP at line 0 and the Z80 as it
+resets, as sms_sys starts (MesenCE picks the VDP's line at random, and starts
+the Z80 as a BIOS leaves it), so a game's frames are the same every run. --dump prints one frame as rows of hex values, for
 `tools/frame.py --system sms`.
 
 The Game Gear (model gg) waits for S7, where its colours (12 bits, which
@@ -101,6 +103,21 @@ local function result(ended)
   end
   return nil
 end
+-- The console as sms_sys starts it, from the first instruction. MesenCE starts its VDP at a random
+-- line (0 to 200) every power-up, and with no BIOS its Z80 as a BIOS leaves it (R 29, SP $DFF0, IM 1);
+-- sms_vdp starts at line 0, and cpu_z80 as the chip resets (every register $FF, SP $FFFF, I and R 0,
+-- IM 0). A game that times anything against the display or seeds from R then ran differently each
+-- time; the test ROMs' frames are the same either way.
+local pin
+pin = emu.addMemoryCallback(function()
+  emu.removeMemoryCallback(pin, emu.callbackType.exec, 0, 0)
+  local s = emu.getState()
+  s["vdp.scanline"], s["vdp.vcounter"] = 0, 0
+  for _, r in ipairs({{"a", "b", "c", "d", "e", "h", "l", "flags", "altA", "altB", "altC", "altD", "altE", "altH",
+                       "altL", "altFlags", "ixh", "ixl", "iyh", "iyl"}}) do s["cpu." .. r] = 255 end
+  s["cpu.sp"], s["cpu.i"], s["cpu.r"], s["cpu.im"] = 65535, 0, 0, 0
+  emu.setState(s)
+end, emu.callbackType.exec, 0, 0)
 local ended, want, done = 0, (check == "frame") and frames or -1, false
 rs.play_script(script, {{"up", "down", "left", "right", "one", "two", "pause"}}, function() return ended end)
 emu.addEventCallback(function()

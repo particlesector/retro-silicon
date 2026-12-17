@@ -416,14 +416,20 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
             return finish("stopped at frame " + std::to_string(got) + ", not " + std::to_string(g.frames));
         if (lines != g.lines)
             return finish(std::to_string(lines) + " active lines, MesenCE's " + std::to_string(g.lines));
-        if (r.crc32 != g.crc) return finish("frame CRC " + hex(r.crc32, 8) + ", MesenCE's " + hex(g.crc, 8));
+        // The frame and the cartridge RAM are each reported: a save can come out right in a frame
+        // that differs, and the other way round.
+        std::string bad;
+        if (r.crc32 != g.crc) bad = "frame CRC " + hex(r.crc32, 8) + ", MesenCE's " + hex(g.crc, 8);
         if (g.savcrc) {
             Crc32 c;
             c.update(sms.cart_ram());
             if (c.value() != *g.savcrc)
-                return finish("the cartridge RAM at the end has CRC " + hex(c.value(), 8) + ", MesenCE's " +
-                              hex(*g.savcrc, 8));
+                bad += (bad.empty() ? "" : "; ") + std::string("the cartridge RAM at the end has CRC ") +
+                       hex(c.value(), 8) + ", MesenCE's " + hex(*g.savcrc, 8);
+            else if (!bad.empty())
+                bad += "; the cartridge RAM matches";
         }
+        if (!bad.empty()) return finish(bad);
         const uint32_t sound = sms.sound_crc();
         r.audio_crc32 = sound;
         if (audio && (audio->frames != g.frames || audio->crc != sound))
