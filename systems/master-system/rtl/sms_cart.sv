@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// A Master System cartridge with Sega's mapper (the 315-5235, and the
-// 315-5208 and 315-5365 that work alike): the ROM in three 16 KB slots, and
-// up to 32 KB of RAM. The ROM is outside, on `rom_*`; the RAM is here.
+// A Master System cartridge: the ROM in three 16 KB slots, banked by one of
+// three mappers (`mapper`, which the host picks as MesenCE does: no mapper for
+// a ROM of 48 KB or less, Codemasters' for a ROM with their header, Sega's
+// otherwise), and up to 32 KB of RAM with Sega's. The ROM is outside, on
+// `rom_*`; the RAM is here.
+//
+// Sega's mapper (mapper 0: the 315-5235, and the 315-5208 and 315-5365 that
+// work alike):
 //
 // The mapper's registers sit at $FFFC-$FFFF (written only; the console's
 // work RAM there takes the same writes, and reads give it):
@@ -16,6 +21,16 @@
 // of 2). $FFFC's bits 7 (ROM writes) and 1-0 (the bank shift) do nothing, as
 // in MesenCE: no known game needs them.
 //
+// Codemasters' (mapper 1): a write anywhere in $0000-$3FFF, $4000-$7FFF or
+// $8000-$BFFF sets that slot's bank, as MesenCE decodes it (the games write
+// $0000, $4000 and $8000). All of slot 0 banks, its first 1 KB too. From reset
+// the slots hold banks 0, 1 and 0. Writes to $FFFC-$FFFF are only the console's
+// work RAM's. The 8 KB of RAM that one Codemasters game (Ernie Els Golf, on the
+// Game Gear) maps at $A000 with bit 7 of slot 1's bank isn't here.
+//
+// No mapper (mapper 2): $0000-$BFFF is the ROM from its start, wrapping at its
+// size, with no registers and no RAM.
+//
 // The RAM isn't cleared on reset: the host loads it through the shell port
 // (`sh_*`) while the system is held in reset, and reads it there then.
 module sms_cart (
@@ -29,7 +44,8 @@ module sms_cart (
     output logic [7:0]  rdata,       // the byte at addr, a clock after it came
     output logic        hi,          // RAM is mapped at $C000-$FFFF
 
-    input  logic [4:0]  rom_log2,    // the ROM's size, log2 (14 to 22)
+    input  logic [4:0]  rom_log2,    // the ROM's size, log2 (13 to 22)
+    input  logic [1:0]  mapper,      // 0 Sega's, 1 Codemasters', 2 none
     output logic [21:0] rom_addr,    // the ROM's byte at addr...
     input  logic [7:0]  rom_q,       // ...a clock after it came
 
@@ -39,6 +55,8 @@ module sms_cart (
     input  logic        sh_sel,      // the shell has the RAM's port (the system held in reset)
     output logic [7:0]  sh_q
 );
+    wire sega = mapper == 2'd0;
+    wire cm   = mapper == 2'd1;
     logic [2:0] ctl;  // $FFFC's bits 4-2
     logic [7:0] bank0, bank1, bank2;
     always_ff @(posedge clk)
@@ -46,23 +64,33 @@ module sms_cart (
             ctl   <= '0;
             bank0 <= 8'd0;
             bank1 <= 8'd1;
-            bank2 <= 8'd2;
-        end else if (wr && addr[15:2] == 14'h3FFF)
+            bank2 <= cm ? 8'd0 : 8'd2;
+        end else if (wr && sega && addr[15:2] == 14'h3FFF)
             case (addr[1:0])
                 2'd0: ctl   <= wdata[4:2];
                 2'd1: bank0 <= wdata;
                 2'd2: bank1 <= wdata;
                 2'd3: bank2 <= wdata;
             endcase
+        else if (wr && cm)
+            case (addr[15:14])
+                2'd0:    bank0 <= wdata;
+                2'd1:    bank1 <= wdata;
+                2'd2:    bank2 <= wdata;
+                default: ;
+            endcase
 
     // ---- The ROM ----
     logic [7:0] bank;
     always_comb
-        case (addr[15:14])
-            2'd0:    bank = addr[13:10] == '0 ? 8'd0 : bank0;
-            2'd1:    bank = bank1;
-            default: bank = bank2;
-        endcase
+        if (!sega && !cm)
+            bank = {6'd0, addr[15:14]};
+        else
+            case (addr[15:14])
+                2'd0:    bank = sega && addr[13:10] == '0 ? 8'd0 : bank0;
+                2'd1:    bank = bank1;
+                default: bank = bank2;
+            endcase
     wire [21:0] mask = ~(22'h3FFFFF << rom_log2);
     assign rom_addr = {bank, addr[13:0]} & mask;
 

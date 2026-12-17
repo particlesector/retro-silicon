@@ -14,3 +14,4 @@ suite-sysinfo sms 460 192 0x4bdbb466 frame - sverx-suite/SMSTestSuite.sms input=
 rs-psg sms 30 192 0x9b32eafb frame - sms-roms/psg.sms
 rs-tune sms 600 192 0x5fa4e064 frame - sms-roms/tune.sms
 rs-cb sms 360 192 0xbad03a40 frame - sms-roms/cb.sms
+rs-cm sms 60 192 0x67c6f393 frame - sms-roms/cm.sms

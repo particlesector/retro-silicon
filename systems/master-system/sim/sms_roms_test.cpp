@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "Vsms_cart_top.h"
+#include "rig/sms.hpp"
 
 namespace {
 
@@ -184,7 +185,7 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
         const std::vector<std::pair<long, uint8_t>>& input = {}, const std::set<long>& want = {}) {
     auto ctx = std::make_unique<VerilatedContext>();
     auto m = std::make_unique<Vsms_cart_top>(ctx.get());
-    int log2 = 14;
+    int log2 = 13;
     while ((size_t{1} << log2) < image.size()) log2++;
     std::vector<uint8_t> rom(size_t{1} << log2, 0xFF);
     std::copy(image.begin(), image.end(), rom.begin());
@@ -202,6 +203,7 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
 
     Run r;
     m->rom_log2 = static_cast<uint8_t>(log2);
+    m->mapper = rig::sms::mapper_for(image);
     m->keys = 0;
     m->keys2 = 0;
     m->ce_m = 0;
