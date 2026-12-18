@@ -4,8 +4,9 @@
 // display frame must have 720p's timing, and the frame that shows a ROM's checked frame must show
 // its display window three times its size, the picture's lines in the middle with MesenCE's CRC,
 // the border colour above and below, black around it, with the video CRC of
-// harness/golden/sms_hdmi_crc32.txt, the same on both boards. ZEXDOC's first tests run with the ROM in
-// the SDRAM. Skipped when the ROMs aren't fetched.
+// harness/golden/sms_hdmi_crc32.txt, the same on both boards; a Game Gear's (rs-gg) its 160 x 144
+// screen three times its size in the middle, in its 12-bit colours, black around it, and its two sides'
+// sound. ZEXDOC's first tests run with the ROM in the SDRAM. Skipped when the ROMs aren't fetched.
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -29,8 +30,8 @@ namespace {
 
 // An HDMI receiver for 1280x720 at 60 Hz (tmds::HdmiDecoder): it finds the frames, checks each
 // against CEA-861's layout and takes its CRC as sms_video does, the data islands' packets as 0. It
-// reads the picture back: 768 x 720 from (256, 0), each 3 x 3 block one of the VDP's 64 colours,
-// black around it.
+// reads the picture back: 768 x 720 from (256, 0), each 3 x 3 block one of the VDP's 64 colours
+// (with `gg`, one of the Game Gear's 4,096: each channel a multiple of $11), black around it.
 class Receiver {
 public:
     static constexpr unsigned kH = 1650, kV = 750, kHa = 1280, kVa = 720, kX0 = 256, kW = 256, kLines = 240,
@@ -40,10 +41,11 @@ public:
         uint32_t crc = 0;
         bool timing = true;   // syncs, blanking and the black border where they belong
         bool picture = true;  // each block is one colour, a VDP colour
-        std::vector<uint8_t> window = std::vector<uint8_t>(kW * kLines);  // the VDP's 6-bit colours
+        std::vector<uint16_t> window = std::vector<uint16_t>(kW * kLines);  // the VDP's 6- or 12-bit colours
     };
     std::vector<Result> frames;
     tmds::HdmiDecoder dec;
+    bool gg = false;
 
     void operator()(uint32_t sym) {
         auto px = dec(static_cast<uint16_t>(sym & 0x3ff), static_cast<uint16_t>((sym >> 10) & 0x3ff),
@@ -72,14 +74,16 @@ public:
                 if (rgb != 0) cur_.timing = false;
             } else {
                 const unsigned wx = (x - kX0) / kS, wy = y / kS;
-                // Each channel's 2 bits, spread over 8: 0, $55, $AA, $FF.
-                auto two = [&](unsigned v) -> unsigned {
-                    if (v % 0x55 != 0) cur_.picture = false;
-                    return v / 0x55;
+                // Each channel's 2 bits, spread over 8: 0, $55, $AA, $FF; the Game Gear's 4 bits, 0 to $FF
+                // in steps of $11.
+                const unsigned step = gg ? 0x11 : 0x55, bits = gg ? 4 : 2;
+                auto chan = [&](unsigned v) -> unsigned {
+                    if (v % step != 0) cur_.picture = false;
+                    return v / step;
                 };
-                const uint8_t c = static_cast<uint8_t>(two(rgb >> 16) | two((rgb >> 8) & 0xFF) << 2 |
-                                                       two(rgb & 0xFF) << 4);
-                uint8_t& w = cur_.window[wy * kW + wx];
+                const uint16_t c = static_cast<uint16_t>(chan(rgb >> 16) | chan((rgb >> 8) & 0xFF) << bits |
+                                                         chan(rgb & 0xFF) << 2 * bits);
+                uint16_t& w = cur_.window[wy * kW + wx];
                 if ((x - kX0) % kS == 0 && y % kS == 0) w = c;
                 else if (w != c) cur_.picture = false;
             }
@@ -143,7 +147,7 @@ uint32_t picture_crc(const Receiver::Result& f, int lines) {
     rig::Crc32 crc;
     for (unsigned y = pad; y < pad + static_cast<unsigned>(lines); y++)
         for (unsigned x = 0; x < Receiver::kW; x++) {
-            const uint8_t two[2] = {f.window[y * Receiver::kW + x], 0};
+            const uint8_t two[2] = {static_cast<uint8_t>(f.window[y * Receiver::kW + x]), 0};
             crc.update(two);
         }
     return crc.value();
@@ -152,7 +156,7 @@ uint32_t picture_crc(const Receiver::Result& f, int lines) {
 // The border's lines above and below the picture are all one colour.
 bool border_plain(const Receiver::Result& f, int lines) {
     const unsigned pad = (Receiver::kLines - static_cast<unsigned>(lines)) / 2;
-    const uint8_t c = f.window[0];
+    const uint16_t c = f.window[0];
     for (unsigned y = 0; y < Receiver::kLines; y++) {
         if (y >= pad && y < pad + static_cast<unsigned>(lines)) continue;
         for (unsigned x = 0; x < Receiver::kW; x++)
@@ -161,13 +165,34 @@ bool border_plain(const Receiver::Result& f, int lines) {
     return true;
 }
 
+// The Game Gear's screen's CRC as sms_sys takes it (2 bytes a pixel, the colour low byte first, row
+// by row), from the middle 160 x 144 of a received window; and the rest of the window is black.
+uint32_t gg_crc(const Receiver::Result& f) {
+    rig::Crc32 crc;
+    for (unsigned y = 48; y < 192; y++)
+        for (unsigned x = 48; x < 208; x++) {
+            const uint16_t v = f.window[y * Receiver::kW + x];
+            const uint8_t two[2] = {static_cast<uint8_t>(v), static_cast<uint8_t>(v >> 8)};
+            crc.update(two);
+        }
+    return crc.value();
+}
+bool gg_black_around(const Receiver::Result& f) {
+    for (unsigned y = 0; y < Receiver::kLines; y++)
+        for (unsigned x = 0; x < Receiver::kW; x++)
+            if ((y < 48 || y >= 192 || x < 48 || x >= 208) && f.window[y * Receiver::kW + x] != 0) return false;
+    return true;
+}
+
 using Maker = std::function<std::unique_ptr<rig::SimLink>(std::function<void(uint32_t)>)>;
 
-void receiver_check(const Maker& make) {
-    auto r = rom("vdptest-data");
-    if (!r) SKIP("vdptest-data isn't fetched");
+void receiver_check(const Maker& make, const std::string& id = "vdptest-data") {
+    auto r = rom(id);
+    if (!r) SKIP(id << " isn't fetched");
+    const bool gg = r->g.model == "gg";
     const auto golden = rig::sms::load_hdmi_golden(RS_SMS_HDMI_GOLDEN);
     Receiver rx;
+    rx.gg = gg;
     auto link = make([&rx](uint32_t s) { rx(s); });
     auto res = rig::sms::hdmi_test(*link, r->g, r->rom, RS_SMS_BUILD_ID);
     INFO(res.detail << " / " << res.notes);
@@ -180,16 +205,21 @@ void receiver_check(const Maker& make) {
         if (rx.frames[i].crc == res.crc32) {
             matched++;
             CHECK(rx.frames[i].picture);
-            CHECK(picture_crc(rx.frames[i], r->g.lines) == r->g.crc);
-            CHECK(border_plain(rx.frames[i], r->g.lines));
+            if (gg) {
+                CHECK(gg_crc(rx.frames[i]) == r->g.crc);
+                CHECK(gg_black_around(rx.frames[i]));
+            } else {
+                CHECK(picture_crc(rx.frames[i], r->g.lines) == r->g.crc);
+                CHECK(border_plain(rx.frames[i], r->g.lines));
+            }
         }
     }
     CHECK(matched >= 1);
     INFO((rx.dec.errors.empty() ? std::string("no HDMI errors") : rx.dec.errors[0]));
     CHECK(rx.dec.errors.empty());
     INFO("video CRC 0x" << std::hex << res.crc32);
-    REQUIRE(golden.count("vdptest-data"));
-    CHECK(res.crc32 == golden.at("vdptest-data"));
+    REQUIRE(golden.count(id));
+    CHECK(res.crc32 == golden.at(id));
     // The sound: every sample pair sms_sys sent, in order, at 48 kHz.
     rig::shell::Client client(*link);
     rig::sms::Console sms(client);
@@ -259,6 +289,11 @@ const Maker console138k = [](std::function<void(uint32_t)> f) { return rig::make
 TEST_CASE("Master System HDMI: a receiver sees VDPTest's first page at 720p, 3 times its size, in its border") {
     SECTION("Tang Nano 20K") { receiver_check(nano20k); }
     SECTION("Tang Console 138K") { receiver_check(console138k); }
+}
+
+TEST_CASE("Game Gear HDMI: a receiver sees rs-gg's screen at 720p, 3 times its size, black around it") {
+    SECTION("Tang Nano 20K") { receiver_check(nano20k, "rs-gg"); }
+    SECTION("Tang Console 138K") { receiver_check(console138k, "rs-gg"); }
 }
 
 TEST_CASE("Master System on the boards: ZEXDOC's first tests with the ROM in the SDRAM") {

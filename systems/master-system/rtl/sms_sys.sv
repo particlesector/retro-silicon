@@ -432,23 +432,30 @@ module sms_sys #(
 
     if (VIDEO) begin : g_video
         // The PSG's mix, 0 to 32,764, to 48 kHz: 800 samples a frame of 3,733.5 ticks (59,736
-        // T-states), one frame a display frame while keeping pace. Mono: both sides the same.
-        logic        a_v;
-        logic [15:0] a_s;
+        // T-states), one frame a display frame while keeping pace. Each side has its own: the
+        // Master System's are the same (the PSG's stereo register is the Game Gear's only).
+        logic        a_v, a_v_r;
+        logic [15:0] a_s, a_s_r;
         /* verilator lint_off UNUSEDSIGNAL */
-        logic        a_busy;
-        logic [31:0] a_st;
+        logic        a_busy, a_busy_r;
+        logic [31:0] a_st, a_st_r;
         /* verilator lint_on UNUSEDSIGNAL */
         resampler #(.NUM(1600), .DEN(7467), .SAVE_STATE(1'b0)) u_rs (
             .clk, .rst, .ce(psg_tick), .in({psg_mix, 1'b0}), .valid(a_v), .busy(a_busy), .out(a_s),
             .st_addr(2'd0), .st_rdata(a_st), .st_we(1'b0), .st_wdata(32'd0));
-        // The Game Gear's 12-bit colours show by their top 2 bits a channel, for now (S7: its
-        // screen's own scaling is to come).
-        wire [5:0] vid6 = gg ? {vid_color[11:10], vid_color[7:6], vid_color[3:2]} : vid_color[5:0];
+        resampler #(.NUM(1600), .DEN(7467), .SAVE_STATE(1'b0)) u_rs_r (
+            .clk, .rst, .ce(psg_tick), .in({psg_mix_r, 1'b0}), .valid(a_v_r), .busy(a_busy_r), .out(a_s_r),
+            .st_addr(2'd0), .st_rdata(a_st_r), .st_we(1'b0), .st_wdata(32'd0));
+        wire unused_rs = &{1'b0, a_v_r};
+        // The Game Gear's screen, with black around it (Chris, Dec 17: 3 times its size, 480 x 432,
+        // through the Master System's scaler; 5 times would need a frame buffer the Tang Nano 20K
+        // has no room for).
+        wire        gg_out = gg && !(vid_x >= 8'd48 && vid_x < 8'd208 && vid_y >= 8'd48 && vid_y < 8'd192);
+        wire [11:0] vid_px = gg_out ? 12'd0 : vid_color;
         assign pcm_v  = a_v;
-        assign pcm_lr = {a_s, a_s};
+        assign pcm_lr = {a_s_r, a_s};
         sms_video u_video (
-            .clk, .rst, .pix_valid(vid_we), .pix(vid6), .pix_x(vid_x), .pix_y(vid_y),
+            .clk, .rst, .gg, .pix_valid(vid_we), .pix(vid_px), .pix_x(vid_x), .pix_y(vid_y),
             .a_valid(a_v), .a_l(a_s), .a_r(a_s),
             .waiting(v_waiting), .req(v_req),
             .cap_t(v_cap_t), .crc(v_crc), .crc_ok(v_crc_ok), .crc_t(v_crc_t),
@@ -485,5 +492,5 @@ module sms_sys #(
         end
     assign led = ~{beat[24], at_limit, running, 1'b0, stalled, bad_frame};
 
-    wire unused = &{1'b0, cpu_boundary, cart_en, rom_full, pix_x, pix_y, psg_mix_r};
+    wire unused = &{1'b0, cpu_boundary, cart_en, rom_full, pix_x, pix_y};
 endmodule

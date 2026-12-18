@@ -461,7 +461,7 @@ TestResult hdmi_test(Link& link, const Golden& g, const std::vector<uint8_t>& ro
     };
 
     try {
-        if (g.model != "sms") return finish("a ROM for the " + g.model);
+        if (g.model != "sms" && g.model != "gg") return finish("a ROM for the " + g.model);
         if (g.check != "frame") return finish("not a frame check: " + g.check);
         auto info = client.info();
         if (info.version != shell::kVersion)
@@ -472,7 +472,7 @@ TestResult hdmi_test(Link& link, const Golden& g, const std::vector<uint8_t>& ro
                           ": the wrong bitstream is loaded");
         sms.hold_reset();
         sms.pace(false);
-        if (auto e = sms.load(rom)) return finish(*e);
+        if (auto e = sms.load(rom, nullptr, g.model == "gg")) return finish(*e);
         r.bytes = rom.size();
         sms.set_keys(0);
         // The input script as frame_test plays it, without pacing: stopped at a frame limit while
