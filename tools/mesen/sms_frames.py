@@ -50,7 +50,9 @@ MesenCE runs with its own settings, one home folder a job under --home
 315-5246 VDP), NTSC, RAM zeroed at power-up, no FM sound, the standard pads in
 both ports; and from the first instruction, the VDP at line 0 and the Z80 as it
 resets, as sms_sys starts (MesenCE picks the VDP's line at random, and starts
-the Z80 as a BIOS leaves it), so a game's frames are the same every run. --dump prints one frame as rows of hex values, for
+the Z80 as a BIOS leaves it), so a game's frames are the same every run; on
+the Game Gear, ports $01 and $02 too, as the hardware starts them ($7F and
+$FF; MesenCE 2.2.1 has them the other way round). --dump prints one frame as rows of hex values, for
 `tools/frame.py --system sms`.
 
 A Game Gear ROM (model gg; MesenCE takes a .gg file as one) is recorded as
@@ -123,6 +125,9 @@ pin = emu.addMemoryCallback(function()
   for _, r in ipairs({{"a", "b", "c", "d", "e", "h", "l", "flags", "altA", "altB", "altC", "altD", "altE", "altH",
                        "altL", "altFlags", "ixh", "ixl", "iyh", "iyl"}}) do s["cpu." .. r] = 255 end
   s["cpu.sp"], s["cpu.i"], s["cpu.r"], s["cpu.im"] = 65535, 0, 0, 0
+  -- The Game Gear's link port as the hardware starts it: MesenCE 2.2.1 has $01 and $02 the other way
+  -- round ($FF and $7F).
+  if gg then s["memoryManager.ggExtData"], s["memoryManager.ggExtConfig"] = 0x7F, 0xFF end
   emu.setState(s)
 end, emu.callbackType.exec, 0, 0)
 local ended, want, done = 0, (check == "frame") and frames or -1, false

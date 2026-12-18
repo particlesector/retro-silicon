@@ -44,8 +44,8 @@
 // has it: $A8 at $C000; the cartridge's slot and the I/O ports always on
 // (port $3E's bits 6 and 2 do nothing); Pause is the Start button, read on
 // port $00 (bit 7, 0 pressed; bit 6 1, an export console), not an NMI; ports
-// $01-$03 and $05 hold what is written (the link port's, not built), $04
-// reads $FF, and $06 sets the PSG's stereo (audio/sn76489's pan); ports
+// $01-$03 and $05 hold what is written (the link port's, not built; from $7F,
+// $FF, $00 and $00), $04 reads $FF, and $06 sets the PSG's stereo (audio/sn76489's pan); ports
 // $07-$3F read $FF; of $C0-$FF only $C0/$DC and $C1/$DD read the joypad
 // ports, the rest $FF. Writes to $07 and up decode as the Master System's.
 module sms #(
@@ -157,7 +157,9 @@ module sms #(
     wire        pan_wr = ce && io_wr && gg && a[7:0] == 8'h06;
     always_ff @(posedge clk)
         if (rst) begin
-            gg_ext <= 8'h00; gg_cfg <= 8'h00; gg_send <= 8'h00; gg_ser <= 8'h00;  // MesenCE's
+            // The hardware's (SMS Power!'s documentation, and Gearsystem's): MesenCE 2.2.1 starts $01 at $FF
+            // and $02 at $7F, which sms_frames.py sets to these.
+            gg_ext <= 8'h7F; gg_cfg <= 8'hFF; gg_send <= 8'h00; gg_ser <= 8'h00;
         end else if (ce && io_wr && gg)
             case (a[7:0])
                 8'h01: gg_ext  <= {1'b0, dout[6:0]};

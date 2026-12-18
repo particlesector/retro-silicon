@@ -10,6 +10,8 @@
 ; has polled for it):
 ;   $C000 at the start, where a BIOS leaves port $3E's value: $A8
 ;   port $00 at the start: $C0 (Start up, an export console)
+;   ports $01 and $02 at the start, as the hardware starts them: $7F, $FF
+;     (shown last, the two rows under the colours)
 ;   port $01 after $FF is written to it (7 bits): $7F
 ;   ports $02 and $03 after $5A and $A5 are written: $5A, $A5
 ;   port $04 (the link's received byte, none): $FF
@@ -22,8 +24,9 @@
 ;   I/O ports off on a Master System, not on a Game Gear), and port $DC: $E0, $EF
 ;   port $00 at frame 40, Start held: $40
 ;   the NMIs taken (Start isn't Pause): 0
-; Each shows as a row of 8 blocks on screen rows 3-19 (white a 1, grey a 0),
-; on a green background when all 17 are as above, red when one isn't. Beside
+; Each shows as a row of 8 blocks (white a 1, grey a 0): the first 17 on
+; screen rows 3-19, the start's ports $01 and $02 on rows 16-17 beside them,
+; on a green background when all 19 are as above, red when one isn't. Beside
 ; them, colours 3-15 as a column of blocks (12-bit: red c, green 15 - c, blue
 ; 5c mod 16), colour 14 written with the latch an even address left (colour
 ; 15's, $34, with $0F at colour 14's odd address: $F34), and white columns at
@@ -42,10 +45,11 @@ BANKS 2
 .EMPTYFILL $00
 
 .ENUM $C100
-res     DSB 17          ; the values read
+res     DSB 19          ; the values read
 nmis    DB              ; the NMIs taken
 .ENDE
-.DEFINE N 17
+.DEFINE N 17           ; the values in the first column of rows
+.DEFINE NALL 19
 
 .BANK 0 SLOT 0
 .ORG $0000
@@ -71,6 +75,10 @@ main:
     ld (nmis), a
     in a, ($00)
     ld (ix+1), a
+    in a, ($01)
+    ld (ix+17), a
+    in a, ($02)
+    ld (ix+18), a
     ld a, $FF
     out ($01), a
     in a, ($01)
@@ -211,11 +219,18 @@ ramp_tile:
     ld a, e
     cp 16
     jr nz, ramp
-    ; Value n's row: columns 8-15 of row 3 + n
+    ; Value n's row: columns 8-15 of row 3 + n; the last two in columns 17-24 of rows 16-17
     ld ix, res
     ld hl, $3800 + (3 * 32 + 8) * 2
     ld c, N
-row:
+    call rows
+    ld hl, $3800 + (16 * 32 + 17) * 2
+    ld c, NALL - N
+    call rows
+    jp display
+
+; Writes C values from IX as rows of 8 blocks, the first at HL, each 64 bytes (a row) on.
+rows:
     call vaddr
     ld e, (ix+0)
     ld b, 8
@@ -235,7 +250,10 @@ bit_out:
     pop de
     inc ix
     dec c
-    jr nz, row
+    jr nz, rows
+    ret
+
+display:
     ; The display on
     ld a, $40
     out ($BF), a
@@ -245,7 +263,7 @@ bit_out:
     ; Pass or fail: every value against the table
     ld hl, res
     ld de, want
-    ld b, N
+    ld b, NALL
     ld c, $F0           ; green's low byte (red 0, green 15)
 check:
     ld a, (de)
@@ -329,7 +347,7 @@ vdp_regs:
 vdp_regs_end:
 
 want:
-    .DB $A8, $C0, $7F, $5A, $A5, $FF, $3C, $FF, $FF, $FF, $EF, $EF, $FF, $E0, $EF, $40, $00
+    .DB $A8, $C0, $7F, $5A, $A5, $FF, $3C, $FF, $FF, $FF, $EF, $EF, $FF, $E0, $EF, $40, $00, $7F, $FF
 
 .ORG $3F00
 marker:
