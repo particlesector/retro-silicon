@@ -59,6 +59,7 @@ struct Rom {
     long frames = 0;
     int lines = 0;
     uint32_t crc = 0;
+    bool gg = false;  // model gg: a Game Gear
     std::set<std::string> needs;
 };
 
@@ -125,6 +126,7 @@ std::vector<Rom> read_golden(const std::string& file, const std::map<std::string
         std::string model, crc, extra;
         s >> r.id >> model >> r.frames >> r.lines >> crc >> r.check >> r.result >> r.path;
         r.crc = static_cast<uint32_t>(std::stoul(crc, nullptr, 16));
+        r.gg = model == "gg";
         for (size_t i; (i = r.path.find("%20")) != std::string::npos;) r.path.replace(i, 3, " ");
         while (s >> extra)
             if (extra.rfind("input=", 0) == 0) r.input = extra.substr(6);
@@ -143,7 +145,8 @@ struct Frame {
     uint32_t crc = 0;
     uint32_t sound = 0;  // the sound's CRC to this frame's end (sms_sys's register 30)
     int lines = 0;
-    std::vector<uint8_t> pixels;  // 256 a line, as many lines as it has
+    int width = 256;               // 160 on the Game Gear
+    std::vector<uint16_t> pixels;  // `width` a line, as many lines as it has
 };
 
 struct Run {
@@ -180,9 +183,11 @@ std::string psg_state(const VlWide<4>& w) {
 }
 
 // Runs from power-up until `limit` frames have ended (or, `zex`, the SDSC console's "suspend
-// emulation"), with the input script, keeping the frames `want` asks for.
+// emulation"), with the input script, keeping the frames `want` asks for. With `gg`, a Game Gear,
+// whose frames are its screen: the middle 160 x 144 of the display's window, as sms_sys takes them.
 Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
-        const std::vector<std::pair<long, uint8_t>>& input = {}, const std::set<long>& want = {}) {
+        const std::vector<std::pair<long, uint8_t>>& input = {}, const std::set<long>& want = {},
+        bool gg = false) {
     auto ctx = std::make_unique<VerilatedContext>();
     auto m = std::make_unique<Vsms_cart_top>(ctx.get());
     int log2 = 13;
@@ -204,6 +209,7 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
     Run r;
     m->rom_log2 = static_cast<uint8_t>(log2);
     m->mapper = rig::sms::mapper_for(image);
+    m->gg = gg;
     m->keys = 0;
     m->keys2 = 0;
     m->ce_m = 0;
@@ -243,13 +249,17 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
             r.sdsc += ch;
             if (trace) std::fputc(ch, stderr);
         }
-        if (m->pix_we) {
-            crc = crc_update(crc_update(crc, m->pix_color), 0);
+        if (!gg && m->pix_we) {
+            crc = crc_update(crc_update(crc, m->pix_color & 0xFF), m->pix_color >> 8);
             if (m->pix_y < 240) f.pixels[m->pix_y * 256 + m->pix_x] = m->pix_color;
+        }
+        if (gg && m->vid_we && m->vid_x >= 48 && m->vid_x < 208 && m->vid_y >= 48 && m->vid_y < 192) {
+            crc = crc_update(crc_update(crc, m->vid_color & 0xFF), m->vid_color >> 8);
+            f.pixels[(m->vid_y - 48) * 160 + (m->vid_x - 48)] = m->vid_color;
         }
         bool stop = m->sdsc_stop;
         bool fe = m->frame_end;
-        int lines = m->lines;
+        int lines = gg ? 144 : m->lines;
         bool psg_wr = m->psg_wr;
         if (m->psg_tick) sound = crc_update(crc_update(sound, m->psg_mix & 0xFF), m->psg_mix >> 8);
         bool ce = m->ce;
@@ -268,7 +278,8 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
                 k.crc = ~crc;
                 k.sound = ~sound;
                 k.lines = lines;
-                k.pixels.assign(f.pixels.begin(), f.pixels.begin() + 256 * lines);
+                k.width = gg ? 160 : 256;
+                k.pixels.assign(f.pixels.begin(), f.pixels.begin() + k.width * lines);
                 r.at[r.frames] = k;
             }
             crc = 0xFFFFFFFFu;
@@ -331,7 +342,9 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
             std::set<long> want;
             long last = 0;
             for (const auto& g : groups[keys[i]]) { want.insert(g.frames); last = std::max(last, g.frames); }
-            runs[i] = image.empty() ? Run{} : run(image, last, false, false, parse_input(keys[i].second), want);
+            runs[i] = image.empty() ? Run{}
+                                    : run(image, last, false, false, parse_input(keys[i].second), want,
+                                          groups[keys[i]].front().gg);
         });
     for (auto& t : pool) t.join();
 
@@ -362,9 +375,10 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
             if (dump) {
                 std::ofstream o(fs::path(dump) / (g.id + ".txt"));
                 for (int y = 0; y < f.lines; y++) {
-                    for (int x = 0; x < 256; x++) {
-                        char h[4];
-                        std::snprintf(h, sizeof h, x ? " %02x" : "%02x", f.pixels[y * 256 + x]);
+                    for (int x = 0; x < f.width; x++) {
+                        char h[8];
+                        std::snprintf(h, sizeof h, g.gg ? (x ? " %03x" : "%03x") : (x ? " %02x" : "%02x"),
+                                      f.pixels[y * f.width + x]);
                         o << h;
                     }
                     o << "\n";
@@ -477,7 +491,7 @@ TEST_CASE("Master System: the PSG's state at each write matches MesenCE's") {
         REQUIRE(fs::exists(p));
         std::ifstream rf(p, std::ios::binary);
         std::vector<uint8_t> image((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
-        Run r = run(image, want_frames, false, false, parse_input(f->input));
+        Run r = run(image, want_frames, false, false, parse_input(f->input), {}, f->gg);
         uint32_t c = 0xFFFFFFFFu;
         std::ofstream d;
         if (dump) d.open(fs::path(dump) / (id + ".psg"));

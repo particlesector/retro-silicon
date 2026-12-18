@@ -247,3 +247,16 @@ needs = "cpu, vdp"
 covers = "The Codemasters mapper, which the header's checksum and complement at $7FE6 select: each slot's bank by a write to $0000, $4000 or $8000, the banks from reset (0, 1, 0), wrapping at the ROM's size, all of slot 0 banked (its first 1 KB too), and $FFFF only the console's work RAM; ten values read, shown as rows of blocks on a green background when all are right"
 check = "frame"
 frames = 60
+
+# The Game Gear: no public test ROM checks its ports, its 12-bit colours or its screen.
+[[rom]]
+id = "rs-gg"
+source = "sms-roms"
+path = "gg.gg"
+sha256 = "71111c102c478c141c0e35960bace37eb7b3980e599f55ffb84914404cb732d7"
+model = "gg"
+needs = "cpu, vdp, io"
+covers = "The Game Gear's differences: $A8 at $C000; Start on port $00 (bit 7, bit 6 an export console), not an NMI; ports $01-$06 (7 bits at $01, $04 and $06 reading $FF) and $07-$3F reading $FF; the joypad on $C0 and $DC but not $C2; the cartridge's slot and the I/O ports kept on by port $3E; CRAM's 12-bit colours written a word at a time, the odd byte taking the latch the last even byte left; and the 160 x 144 screen's edges; seventeen values shown as rows of blocks on a green background when all are right"
+check = "frame"
+frames = 90
+input = "0:16, 20:80"

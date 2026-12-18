@@ -25,6 +25,12 @@
 // end, where a system keeping pace with a display waits, so that the next
 // window's first line always comes the same 22 lines after.
 //
+// With `gg`, it is the Game Gear's: CRAM holds 32 colours of 12 bits, written
+// a word at a time (an even address's byte to a latch, the odd address's low
+// 4 bits with it, as the write comes rather than in a slot), and it starts
+// from the Game Gear's power-up state, as MesenCE does. The Game Gear's
+// screen is the middle 160 x 144 of the display's window (x 48-207, y 48-191).
+//
 // Not built (MesenCE has them; S3 of the roadmap): the legacy TMS9918 modes
 // (mode 4 off draws mode 4 here), the Master System I's differences, PAL.
 module sms_vdp #(
@@ -34,6 +40,7 @@ module sms_vdp #(
     input  logic        clk,
     input  logic        rst,
     input  logic        ce_dot,
+    input  logic        gg,         // the Game Gear's VDP (held through and after a reset)
     output logic        clearing,   // zeroing video RAM after a reset (8,192 clocks)
 
     // The CPU's ports: $7E/$7F read (the counters), $BE/$BF (data, control).
@@ -52,13 +59,14 @@ module sms_vdp #(
     output logic        pix_we,     // a pixel of the picture, at a ce_dot clock
     output logic [7:0]  pix_x,
     output logic [7:0]  pix_y,
-    output logic [5:0]  pix_color,  // its colour as CRAM holds it: red bits 0-1, green 2-3, blue 4-5
+    output logic [11:0] pix_color,  // its colour as CRAM holds it: on the Master System red bits 0-1,
+                                    // green 2-3, blue 4-5; on the Game Gear red 0-3, green 4-7, blue 8-11
     output logic [8:0]  lines,      // the picture's lines: 192, 224 or 240
 
     output logic        vid_we,     // a pixel of the display's window, at a ce_dot clock
     output logic [7:0]  vid_x,
     output logic [7:0]  vid_y,      // its line in the window, 0 to 239
-    output logic [5:0]  vid_color,
+    output logic [11:0] vid_color,
     output logic        vid_end     // the window's last line ends
 );
     // The kinds of fetch.
@@ -83,7 +91,8 @@ module sms_vdp #(
     logic       wpend, rpend;
     logic [7:0] hlatch;
 
-    logic [5:0] cram [0:31];
+    logic [11:0] cram [0:31];
+    logic [7:0]  pal_latch;  // the Game Gear's: a colour's low byte, written at an even address
 
     logic [8:0] cyc, line, vcnt;  // the next dot, the line (Scanline), the V counter
 
@@ -312,7 +321,7 @@ module sms_vdp #(
     end
 
     // ---- The pixel ----
-    logic [5:0] pcolor;
+    logic [11:0] pcolor;
     logic       p_coll;
     logic [7:0] sh_mask;     // the sprites that shift this pixel
     logic [7:0] px;
@@ -351,7 +360,7 @@ module sms_vdp #(
             bgcol = {bg_p[te][3][b], bg_p[te][2][b], bg_p[te][1][b], bg_p[te][0][b]};
             pri = bg_pri[te]; pal = bg_pal[te];
         end
-        pcolor = 6'd0;
+        pcolor = 12'd0;
         if (!disp || cyc < min_draw)
             pcolor = cram[{1'b1, bgc}];
         else if (!found || (pri && bgcol != 4'd0))
@@ -371,7 +380,7 @@ module sms_vdp #(
 
     // ---- Port B: the CPU's slots, its data-port reads and the clear ----
     wire slot_w  = ce_dot && slot && wpend && code != 2'd3;
-    wire slot_c  = ce_dot && slot && wpend && code == 2'd3;
+    wire slot_c  = ce_dot && slot && wpend && code == 2'd3 && !gg;
     always_comb begin
         vb_addr  = addr[13:1];
         vb_wdata = buf_now;
@@ -398,15 +407,17 @@ module sms_vdp #(
         vid_we     <= 1'b0;
         vid_end    <= 1'b0;
         if (rst) begin
-            // MesenCE's state without a BIOS
-            {m2, mode4, spr_left, line_ie, mask_col, hlock, vlock} <= 7'b1101100;
-            {zoom, tall, m3, m1, vbl_ie, disp} <= 6'b000011;
+            // MesenCE's state without a BIOS: on the Master System as a BIOS leaves it, on the Game Gear
+            // its power-on registers (0 $06, 1 $80, 2-5 $FF, 6 $FB, 7 $F0, 10 $FF) and the rest 0
+            {m2, mode4, spr_left, line_ie, mask_col, hlock, vlock} <= gg ? 7'b1100000 : 7'b1101100;
+            {zoom, tall, m3, m1, vbl_ie, disp} <= gg ? 6'b000000 : 6'b000011;
             nt <= 3'h7; sat <= 6'h3F; spg <= 1'b0; bgc <= 4'd0;
             hscroll <= 8'd0; vscroll <= 8'd0; lcount <= 8'hFF;
-            hs_latch <= 8'd0; vs_latch <= 8'd0; lc_latch <= 8'hFC;
-            vbl_pend <= 1'b1; line_pend <= 1'b0; ovf <= 1'b1; coll <= 1'b0; ovf_pend <= 1'b0;
-            toggle <= 1'b0; code <= 2'd1; addr <= 14'h3D6A; buffer <= 8'd0; buf_ld <= 1'b0;
-            wpend <= 1'b0; rpend <= 1'b0; hlatch <= 8'd0;
+            hs_latch <= 8'd0; vs_latch <= 8'd0; lc_latch <= gg ? 8'h00 : 8'hFC;
+            vbl_pend <= !gg; line_pend <= 1'b0; ovf <= !gg; coll <= 1'b0; ovf_pend <= 1'b0;
+            toggle <= 1'b0; code <= gg ? 2'd0 : 2'd1; addr <= gg ? 14'h0000 : 14'h3D6A;
+            buffer <= 8'd0; buf_ld <= 1'b0;
+            wpend <= 1'b0; rpend <= 1'b0; hlatch <= 8'd0; pal_latch <= 8'd0;
             cyc <= 9'(START_CYCLE); line <= 9'(START_LINE); vcnt <= 9'(START_LINE);
             bg_off_y <= 8'd0; border <= 4'd0; min_draw <= 9'd0;
             ev_cnt <= 8'd0; ev_n <= 4'd0; spr_n <= 4'd0; cs_n <= 4'd0; spr_ok <= 1'b0; fetched <= 1'b0;
@@ -499,11 +510,11 @@ module sms_vdp #(
                 // The pixel, then the sprites shift.
                 if (wdraw) begin
                     vid_we <= 1'b1; vid_x <= px; vid_y <= win_y;
-                    vid_color <= !visible ? cram[{1'b1, bgc}] : !disp && slot_c ? buf_now[5:0] : pcolor;
+                    vid_color <= !visible ? cram[{1'b1, bgc}] : !disp && slot_c ? {6'd0, buf_now[5:0]} : pcolor;
                 end
                 if (draw) begin
                     pix_we <= visible; pix_x <= px; pix_y <= line[7:0];
-                    pix_color <= !disp && slot_c ? buf_now[5:0] : pcolor;
+                    pix_color <= !disp && slot_c ? {6'd0, buf_now[5:0]} : pcolor;
                     if (disp) begin
                         if (p_coll) coll <= 1'b1;
                         for (int k = 0; k < 8; k++)
@@ -514,7 +525,7 @@ module sms_vdp #(
 
                 // The CPU's slot.
                 if (slot && wpend) begin
-                    if (code == 2'd3) cram[addr[4:0]] <= buf_now[5:0];
+                    if (code == 2'd3 && !gg) cram[addr[4:0]] <= {6'd0, buf_now[5:0]};
                     addr  <= addr + 14'd1;
                     wpend <= 1'b0;
                 end else if (slot && rpend) begin
@@ -612,13 +623,20 @@ module sms_vdp #(
                     toggle <= 1'b0;
                     buffer <= port_wdata;
                     buf_ld <= 1'b0;
-                    wpend  <= 1'b1;
+                    if (gg && code == 2'd3) begin
+                        // The Game Gear's CRAM takes a colour a word at a time, at once (MesenCE's, not
+                        // in a slot): the even byte to a latch, the odd byte's low 4 bits with it.
+                        if (addr[0]) cram[addr[5:1]] <= {port_wdata[3:0], pal_latch};
+                        else         pal_latch <= port_wdata;
+                        addr <= addr + 14'd1;
+                    end else
+                        wpend <= 1'b1;
                 end
             end
         end
-        // CRAM's reset: the colours a BIOS leaves
+        // CRAM's reset: the colours a BIOS leaves (the Game Gear's: 0, MesenCE's RAM at power-up)
         if (rst) begin
-            for (int k = 0; k < 32; k++) cram[k] <= BIOS_CRAM[k*6 +: 6];
+            for (int k = 0; k < 32; k++) cram[k] <= gg ? 12'd0 : {6'd0, BIOS_CRAM[k*6 +: 6]};
         end
     end
 

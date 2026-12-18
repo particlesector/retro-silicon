@@ -1,6 +1,6 @@
 # Master System
 
-The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM, Codemasters' mapper, or no mapper.
+The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM, Codemasters' mapper, or no mapper. With `gg` the same core is a Game Gear (below).
 
 Module `sms`. **In progress** (S5 of the rig's Master System roadmap). ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM. FluBBa's SMS VDP Test and sverx's SMS Test Suite give MesenCE's frames, and the PSG has MesenCE's state at every write of our own PSG test ROM (below).
 
@@ -81,6 +81,15 @@ The rest matches what MesenCE does without a BIOS, so the golden frames match:
 - the cartridge's RAM starts zeroed; the host loads it;
 - the VDP's registers, CRAM and flags are as a BIOS leaves them (MesenCE's): the display on in mode 4, the frame interrupt pending and enabled, the sprite overflow flag set, the name table at $3800 and the sprite table at $3F00, and CRAM with the BIOS's palette.
 
+## The Game Gear
+
+The Game Gear is the Master System's chips in a handheld, with a different palette, screen and ports. With `gg` high (held through a reset and after it) the core is one, as MesenCE has it:
+- **Colours:** CRAM holds 32 colours of 12 bits (red in bits 0-3, green 4-7, blue 8-11), written a word at a time: a byte written at an even CRAM address goes to a latch, and one at an odd address writes its low 4 bits and the latch to that colour. The write lands as it comes, not in an access slot (MesenCE's; the hardware's timing isn't documented that I could find). The latch stays across address changes, so an odd byte takes whatever even byte came last (`rs-gg` checks it). `pix_color` and `vid_color` give the 12 bits.
+- **The screen:** the middle 160 × 144 of the display's window (`vid_*`: x 48-207, y 48-191), which in 192-line mode is the picture's lines 24-167. The VDP draws its whole 256 × 192 picture as on the Master System.
+- **The start:** the VDP's registers as the Game Gear powers up (MesenCE's: register 0 $06, 1 $80 with the display off, 2-5 $FF, 6 $FB, 7 $F0, 10 $FF), its other state 0, CRAM 0; $A8 at `$C000`.
+- **Ports:** Start is bit 7 of port $00 (0 pressed; bit 6 1, an export console), not an NMI (`keys`' Pause bit is Start). Ports $01-$03 and $05 hold what's written ($01's top bit 0), for the link port, which isn't built; $04 reads $FF. Port $06 sets the PSG's stereo (`audio/sn76489`'s pan: bits 4-7 left, 0-3 right; `psg_mix_r` is the right side). Reads of ports $07-$3F give $FF, and of $C0-$FF only $C0 and $DC, $C1 and $DD the joypad ports, the rest $FF. Writes to $07 and up decode as the Master System's, but port $3E can't turn the cartridge's slot or the I/O ports off.
+- **Not here:** the link port's serial and parallel transfers, and the Game Gear's Master System mode (a Master System cartridge in an adapter, which shows the picture scaled into the screen).
+
 ## The cartridge (`sms_cart`)
 
 Three 16 KB slots hold the ROM, banked by one of three mappers (`mapper`). The host picks it as MesenCE does (`rig::sms::mapper_for`):
@@ -123,6 +132,7 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 | --- | --- | --- | --- |
 | `clk`, `rst` | in | 1 | Clock; synchronous reset |
 | `ce_m` | in | 1 | A master clock tick, at least 2 clocks apart |
+| `gg` | in | 1 | A Game Gear (held through a reset and after) |
 | `clearing` | out | 1 | Zeroing work RAM and VRAM after a reset: hold `ce_m` low until it ends |
 | `cart_addr`, `cart_wdata` | out | 16, 8 | The CPU's address and data |
 | `cart_en` | out | 1 | Port $3E enables the cartridge's slot |
@@ -130,22 +140,23 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 | `cart_hi_wr` | out | 1 | The cartridge may take writes at `$C000-$FFFF` (work RAM is off) |
 | `cart_rdata` | in | 8 | The cartridge's byte at `cart_addr`, a clock after it came |
 | `cart_hi` | in | 1 | The cartridge maps its RAM at `$C000-$FFFF` |
-| `keys` | in | 7 | Controller 1, 1 pressed: Pause, 2, 1, right, left, down, up (bit 6 to 0) |
+| `keys` | in | 7 | Controller 1, 1 pressed: Pause (the Game Gear's Start), 2, 1, right, left, down, up (bit 6 to 0) |
 | `keys2` | in | 6 | Controller 2: 2, 1, right, left, down, up |
 | `sdsc_data`, `sdsc_valid` | out | 8, 1 | A byte written to port $FD |
 | `sdsc_stop` | out | 1 | A write of 1 to port $FC |
 | `frame_end` | out | 1 | A frame ends: the line after the picture starts |
 | `pix_we` | out | 1 | A pixel of the picture, at `pix_x`, `pix_y` |
 | `pix_x`, `pix_y` | out | 8, 8 | Its place |
-| `pix_color` | out | 6 | Its colour as CRAM holds it: red in bits 0-1, green 2-3, blue 4-5 |
+| `pix_color` | out | 12 | Its colour as CRAM holds it: red in bits 0-1, green 2-3, blue 4-5 (the Game Gear's: 0-3, 4-7, 8-11) |
 | `lines` | out | 9 | The picture's lines: 192, 224 or 240 |
-| `vid_we`, `vid_x`, `vid_y`, `vid_color` | out | 1, 8, 8, 6 | A pixel of the display's window: 240 lines, the picture in the middle |
+| `vid_we`, `vid_x`, `vid_y`, `vid_color` | out | 1, 8, 8, 12 | A pixel of the display's window: 240 lines, the picture in the middle |
 | `vid_end` | out | 1 | The window's last line ends |
 | `cart_rd` | out | 1 | The CPU's read strobe is on the cartridge's slot below `$C000` |
 | `cpu_next` | out | 1 | The next master tick makes a CPU T-state (from registers, for a hold on `ce_m`) |
 | `ce` | out | 1 | A CPU T-state |
 | `psg_tick` | out | 1 | The PSG counted, with `ce` |
 | `psg_mix` | out | 15 | The PSG's channels summed (`audio/sn76489`'s left mix: the Master System's sound is mono) |
+| `psg_mix_r` | out | 15 | Its right mix: the Game Gear's right side |
 | `psg_wr`, `psg_state` | out | 1, 113 | A write lands at the PSG, and its state (`sms_roms_test` compares it with MesenCE's) |
 | `cpu_pc`, `cpu_boundary`, `cpu_halt` | out | 16, 1, 1 | The CPU's `dbg_pc`, `dbg_boundary` and `halt` |
 
@@ -194,7 +205,9 @@ It stops between master ticks, so stopping and starting leave it exactly as if i
 | `0x4C` | 4 | Read-only, with `VIDEO`: the sample pairs sent since reset |
 | `0x50` | 1 | The cartridge's ROM's size, log2 (13 to 22): its banks wrap there |
 | `0x51` | 1 | The cartridge's mapper: 0 Sega's, 1 Codemasters', 2 none |
+| `0x52` | 1 | Bit 0: a Game Gear (`sms`'s `gg`); written while held in reset. Its frames' CRCs (register `18`) are of its screen, 160 × 144 (register `1C`: 144) |
 | `0x54` | 4 | Read-only, with `ROM_EXT`: clocks the CPU has waited on the ROM since reset |
+| `0x5C` | 4 | Read-only: the sound's right side's CRC-32, as register `30`'s (the Game Gear's stereo) |
 
 The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end. `rig::sms::frame_test` runs a frame check: it stops at each frame the ROM's input script changes the keys at, then at the golden frame, and reads its CRC and lines, and the sound's CRC to check against the sim's (`harness/golden/sms_audio_crc32.txt`). A golden line can give the cartridge's RAM too, as the Game Boy's do: `sav=` powers up with a battery save (MesenCE's `.sav`, from its start, the rest 0s), `again` runs twice, the second time from the RAM the first run left, as MesenCE keeps a battery save between runs, and `savcrc=` is the CRC-32 of the 32 KB of RAM at the end; a failure reports the frame and the RAM each, as a save can come out right in a frame that differs. `rig::sms::hdmi_test` runs one on HDMI: the input script without pacing, then keeping pace to the golden frame, and takes the video CRC of the display frame showing it.
 
@@ -213,7 +226,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
   - the VDP's 192, 224 and 240-line modes, which no test ROM covers: the V counter's jump and each frame's lines;
   - the display's window in each mode: 240 lines in order, the picture's pixels in its middle.
 - **`sms_roms_test`:** runs each ROM in `testroms/manifest-sms.toml` whose `needs` the system has, against MesenCE's result in `harness/golden/sms_frames_crc32.txt`. A master tick comes every 2 clocks.
-  - **Frame checks:** FluBBa's VDP Test's six pages, sverx's Test Suite's menu and System Info, and our own test ROMs' (`testroms/sms`), each run from power-up with its input script to its golden frame, whose CRC-32 and lines must be MesenCE's. The runs that share a ROM and a script run once, on a thread each (about 80 s). `RS_SMS_DUMP=<dir>` writes each frame there, a row a line in hex, for `tools/frame.py --system sms diff` against `sms_frames.py --dump`. `RS_SMS_GOLDEN_LIST=<file>` with `RS_SMS_ROMS=<dir>` runs another list's frame checks in the same format instead (games, say), with no needs or sound to check, to dump their frames. The sound's CRC at each golden frame must be `harness/golden/sms_audio_crc32.txt`'s, which `RS_SMS_AUDIO_OUT=<file>` writes instead, after an intended change to the sound; the boards must give the same.
+  - **Frame checks:** FluBBa's VDP Test's six pages, sverx's Test Suite's menu and System Info, and our own test ROMs' (`testroms/sms`, `rs-gg` a Game Gear's), each run from power-up with its input script to its golden frame, whose CRC-32 and lines must be MesenCE's. The runs that share a ROM and a script run once, on a thread each (about 80 s). `RS_SMS_DUMP=<dir>` writes each frame there, a row a line in hex, for `tools/frame.py --system sms diff` (`--system gg` for a Game Gear's) against `sms_frames.py --dump`. `RS_SMS_GOLDEN_LIST=<file>` with `RS_SMS_ROMS=<dir>` runs another list's frame checks in the same format instead (games, say), with no needs or sound to check, to dump their frames. The sound's CRC at each golden frame must be `harness/golden/sms_audio_crc32.txt`'s, which `RS_SMS_AUDIO_OUT=<file>` writes instead, after an intended change to the sound; the boards must give the same.
   - **The PSG's state:** for each ROM in `harness/golden/sms_psg_crc32.txt` (`tools/mesen/sms_psg.py`: the manifest's ROMs with `psg`), at each instruction that writes the PSG, the PSG's state as that instruction starts must be MesenCE's: the latch, each tone's register, counter, output bit and volume, the noise register, counter, shift register, its input bit, output and volume. The golden line is the count of writes and the CRC of a line each; `RS_SMS_PSG_DUMP=<dir>` writes the lines, to diff against `sms_psg.py --dump`. All 91 writes of `testroms/sms/psg` match. MesenCE's port-write callbacks don't fire in its test runner, so the script watches for the instructions instead, and its `getState` runs the PSG up to the moment. sverx's Test Suite plays tunes on each channel, but only at a button press, which MesenCE's test runner doesn't apply at the same moment every run, so it isn't a check.
   - **ZEXDOC and ZEXALL:** their text in cartridge RAM must match what the SDSC console printed, end with "Tests complete", and have no " expected " (a test's CRC differing). They must also finish within twice MesenCE's frames.
   - The full runs take about 2.5 and 3 hours (267,420 and 316,800 frames). By default each ROM runs to frame 3,000 instead, about 35 of its 67 tests, and the text so far must show none failing.
@@ -230,7 +243,7 @@ The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::s
   - the PSG on the boards: the sound's CRCs and an HDMI recording (S5);
   - the Tang Nano 20K's HDMI capture (S4);
   - Codemasters' mapper in its games, which are all Game Gear games here (S7);
-  - the Game Gear (S7).
+  - the Game Gear (S7): its core matches MesenCE on `rs-gg`; its screen on HDMI (it shows the Master System's window for now, each 4-bit channel's top 2 bits), its stereo sound on HDMI, and its games.
 
 ## References
 

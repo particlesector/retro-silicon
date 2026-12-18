@@ -6,6 +6,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Added
 
+- Master System: the Game Gear (S7, in progress): `sms`'s `gg` makes the core one, with the VDP's 12-bit CRAM written a word at a time and its power-up state, Start on port $00, ports $01-$06 and the PSG's stereo, the cartridge and I/O always on, and $A8 at `$C000`; `sms_sys`'s register 52 sets it, and a Game Gear's frame CRC is of its 160 x 144 screen. `sms_frames.py` records Game Gear ROMs (MesenCE's middle 160 x 144, 12-bit colours), `tools/frame.py --system gg` shows and compares their frames, and our `testroms/sms/gg` (`rs-gg`) checks the Game Gear's ports, colours and screen.
 - `common/clock-enable`: a `held` output, high on each clock a due pulse waits on `hold`, for counting the clocks `hold` costs.
 - `common/crc32`: CRC-32 (IEEE 802.3, as zlib), one byte per enabled clock.
 - `common/uart`: 8N1 receiver and transmitter; back-to-back bytes take exactly 10 bit times.

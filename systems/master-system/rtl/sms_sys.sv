@@ -28,8 +28,11 @@
 //
 // A frame ends as MesenCE's do (sms_vdp's `frame_end`), and the system takes
 // each frame's CRC-32 as its pixels come, as sms_frames.py takes MesenCE's:
-// 2 bytes a pixel, low first (the colour as CRAM holds it, then 0), row by
-// row; register 18 holds the last frame's, and register 1C its lines.
+// 2 bytes a pixel, low first (the colour as CRAM holds it, then its high bits
+// or 0), row by row; register 18 holds the last frame's, and register 1C its
+// lines. Register 52's bit 0, written while held in reset, makes the system a
+// Game Gear (sms's `gg`); a Game Gear frame's CRC is of its screen, the middle
+// 160 x 144 of the display's window, its lines 144.
 //
 // Shell address map (README.md has the registers):
 //   0x00000000-...         the cartridge's ROM, 2^ROM_LOG2 bytes, written and read while held in reset
@@ -91,6 +94,7 @@ module sms_sys #(
     logic [5:0]  keys2;       // 25: controller 2
     logic [4:0]  rom_log2;    // 50: the cartridge's ROM's size, log2
     logic [1:0]  mapper;      // 51: its mapper, 0 Sega's, 1 Codemasters', 2 none (sms_cart)
+    logic        gg;          // 52: a Game Gear
 
     wire rst = por_rst || ctrl[1];
     logic        vid_pace;    // 34: keep pace with the display
@@ -122,35 +126,42 @@ module sms_sys #(
     logic        sdsc_valid, sdsc_stop, frame_end, cpu_boundary, cpu_halt;
     logic        pix_we;
     logic [7:0]  pix_x, pix_y;
-    logic [5:0]  pix_color;
+    logic [11:0] pix_color;
     logic [8:0]  lines;
     logic        vid_we, vid_end;
     logic [7:0]  vid_x, vid_y;
-    logic [5:0]  vid_color;
+    logic [11:0] vid_color;
     sms u_sms (
-        .clk, .rst, .ce_m, .clearing(ram_clearing),
+        .clk, .rst, .ce_m, .gg, .clearing(ram_clearing),
         .cart_addr, .cart_en, .cart_wr, .cart_hi_wr, .cart_wdata, .cart_rdata, .cart_hi, .cart_rd, .cpu_next,
         .keys, .keys2, .sdsc_data, .sdsc_valid, .sdsc_stop,
         .frame_end, .pix_we, .pix_x, .pix_y, .pix_color, .lines,
         .vid_we, .vid_x, .vid_y, .vid_color, .vid_end, .ce,
-        .psg_tick, .psg_mix, .psg_wr, .psg_state,
+        .psg_tick, .psg_mix, .psg_mix_r, .psg_wr, .psg_state,
         .cpu_pc, .cpu_boundary, .cpu_halt);
 
-    // ---- The sound's CRC: the PSG's mix at each of its ticks since reset (register 30) ----
+    // ---- The sound's CRC: the PSG's mix at each of its ticks since reset (register 30; the right
+    // side's, the Game Gear's other, register 5C) ----
     logic        psg_tick, psg_wr;
-    logic [14:0] psg_mix;
+    logic [14:0] psg_mix, psg_mix_r;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [112:0] psg_state;  // the sim's (sms_cart_top's), for the comparison with MesenCE's
     /* verilator lint_on UNUSEDSIGNAL */
     logic [31:0] snd_crc;
     crc32 #(.W(16)) u_scrc (.clk, .rst, .en(psg_tick), .data({1'b0, psg_mix}), .crc(snd_crc),
                             .st_we(1'b0), .st_wdata(32'd0));
+    logic [31:0] snd_crc_r;
+    crc32 #(.W(16)) u_scrc_r (.clk, .rst, .en(psg_tick), .data({1'b0, psg_mix_r}), .crc(snd_crc_r),
+                              .st_we(1'b0), .st_wdata(32'd0));
     wire unused_psg = &{1'b0, psg_wr};
 
     // ---- Each frame's CRC, as its pixels come ----
     logic [31:0] crc_now, frame_crc;
     logic [8:0]  frame_lines;
-    crc32 #(.W(16)) u_fcrc (.clk, .rst(rst || frame_end), .en(pix_we), .data({10'd0, pix_color}),
+    // The Game Gear's screen: x 48-207, y 48-191 of the display's window.
+    wire gg_pix = vid_we && vid_x >= 8'd48 && vid_x < 8'd208 && vid_y >= 8'd48 && vid_y < 8'd192;
+    crc32 #(.W(16)) u_fcrc (.clk, .rst(rst || frame_end), .en(gg ? gg_pix : pix_we),
+                            .data({4'd0, gg ? vid_color : pix_color}),
                             .crc(crc_now), .st_we(1'b0), .st_wdata(32'd0));
     always_ff @(posedge clk)
         if (rst) begin
@@ -158,7 +169,7 @@ module sms_sys #(
             frame_lines <= '0;
         end else if (frame_end) begin
             frame_crc   <= crc_now;
-            frame_lines <= lines;
+            frame_lines <= gg ? 9'd144 : lines;
         end
 
     // ---- The cartridge: the mapper and its RAM (sms_cart), and the ROM ----
@@ -311,8 +322,9 @@ module sms_sys #(
             5'h11: reg_q = byte_of({16'd0, v_over}, r[1:0]);
             5'h12: reg_q = byte_of(pcm_crc, r[1:0]);
             5'h13: reg_q = byte_of(pcm_n, r[1:0]);
-            5'h14: reg_q = byte_of({14'd0, mapper, 11'd0, rom_log2}, r[1:0]);
+            5'h14: reg_q = byte_of({7'd0, gg, 6'd0, mapper, 11'd0, rom_log2}, r[1:0]);
             5'h15: reg_q = byte_of(waits, r[1:0]);
+            5'h17: reg_q = byte_of(snd_crc_r, r[1:0]);
             default: ;
         endcase
     end
@@ -329,6 +341,7 @@ module sms_sys #(
             keys2      <= '0;
             rom_log2   <= 5'd15;
             mapper     <= 2'd0;
+            gg         <= 1'b0;
             sh_wait    <= 1'b0;
             vid_pace   <= 1'b0;
             vcap_frame <= '0;
@@ -358,6 +371,7 @@ module sms_sys #(
                         5'h0E: vcap_frame <= set_byte(vcap_frame, r[1:0], s_wdata);
                         5'h14: if (r[1:0] == 2'd0) rom_log2 <= s_wdata[4:0];
                                else if (r[1:0] == 2'd1) mapper <= s_wdata[1:0];
+                               else if (r[1:0] == 2'd2 && rst) gg <= s_wdata[0];
                         default: ;
                     endcase
             end
@@ -428,10 +442,13 @@ module sms_sys #(
         resampler #(.NUM(1600), .DEN(7467), .SAVE_STATE(1'b0)) u_rs (
             .clk, .rst, .ce(psg_tick), .in({psg_mix, 1'b0}), .valid(a_v), .busy(a_busy), .out(a_s),
             .st_addr(2'd0), .st_rdata(a_st), .st_we(1'b0), .st_wdata(32'd0));
+        // The Game Gear's 12-bit colours show by their top 2 bits a channel, for now (S7: its
+        // screen's own scaling is to come).
+        wire [5:0] vid6 = gg ? {vid_color[11:10], vid_color[7:6], vid_color[3:2]} : vid_color[5:0];
         assign pcm_v  = a_v;
         assign pcm_lr = {a_s, a_s};
         sms_video u_video (
-            .clk, .rst, .pix_valid(vid_we), .pix(vid_color), .pix_x(vid_x), .pix_y(vid_y),
+            .clk, .rst, .pix_valid(vid_we), .pix(vid6), .pix_x(vid_x), .pix_y(vid_y),
             .a_valid(a_v), .a_l(a_s), .a_r(a_s),
             .waiting(v_waiting), .req(v_req),
             .cap_t(v_cap_t), .crc(v_crc), .crc_ok(v_crc_ok), .crc_t(v_crc_t),
@@ -468,5 +485,5 @@ module sms_sys #(
         end
     assign led = ~{beat[24], at_limit, running, 1'b0, stalled, bad_frame};
 
-    wire unused = &{1'b0, cpu_boundary, cart_en, rom_full, pix_x, pix_y};
+    wire unused = &{1'b0, cpu_boundary, cart_en, rom_full, pix_x, pix_y, psg_mix_r};
 endmodule
