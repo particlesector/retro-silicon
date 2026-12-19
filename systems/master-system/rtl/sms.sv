@@ -45,7 +45,9 @@
 // (port $3E's bits 6 and 2 do nothing); Pause is the Start button, read on
 // port $00 (bit 7, 0 pressed; bit 6 1, an export console), not an NMI; ports
 // $01-$03 and $05 hold what is written (the link port's, not built; from $7F,
-// $FF, $00 and $00), $04 reads $FF, and $06 sets the PSG's stereo (audio/sn76489's pan); ports
+// $FF, $00 and $00), but for $05's bits 0-2, its serial status (read only, 0:
+// nothing sent or received; Gearsystem and MAME, where MesenCE keeps what is
+// written there and drops $01's bit 7), $04 reads $FF, and $06 sets the PSG's stereo (audio/sn76489's pan); ports
 // $07-$3F read $FF; of $C0-$FF only $C0/$DC and $C1/$DD read the joypad
 // ports, the rest $FF. Writes to $07 and up decode as the Master System's.
 module sms #(
@@ -162,10 +164,10 @@ module sms #(
             gg_ext <= 8'h7F; gg_cfg <= 8'hFF; gg_send <= 8'h00; gg_ser <= 8'h00;
         end else if (ce && io_wr && gg)
             case (a[7:0])
-                8'h01: gg_ext  <= {1'b0, dout[6:0]};
+                8'h01: gg_ext  <= dout;
                 8'h02: gg_cfg  <= dout;
                 8'h03: gg_send <= dout;
-                8'h05: gg_ser  <= dout;
+                8'h05: gg_ser  <= {dout[7:3], 3'b000};
                 default: ;
             endcase
 

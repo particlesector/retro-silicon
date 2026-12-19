@@ -12,10 +12,13 @@
 ;   port $00 at the start: $C0 (Start up, an export console)
 ;   ports $01 and $02 at the start, as the hardware starts them: $7F, $FF
 ;     (shown last, the two rows under the colours)
-;   port $01 after $FF is written to it (7 bits): $7F
+;   port $01 after $FF is written to it: $FF (bit 7 too: MesenCE keeps 7
+;     bits, Gearsystem and MAME all 8)
 ;   ports $02 and $03 after $5A and $A5 are written: $5A, $A5
 ;   port $04 (the link's received byte, none): $FF
-;   port $05 after $3C is written: $3C
+;   port $05 after $3C is written: $38 (bits 0-2 the serial status, read only:
+;     nothing sent or received; MesenCE keeps them as written, Gearsystem and
+;     MAME don't)
 ;   port $06 after $F0 is written (the PSG's stereo, written only): $FF
 ;   port $07 and port $3E (nothing below $40 but $00-$05): $FF, $FF
 ;   port $C0 and port $DC, the joypad with button 1 held: $EF, $EF
@@ -347,7 +350,7 @@ vdp_regs:
 vdp_regs_end:
 
 want:
-    .DB $A8, $C0, $7F, $5A, $A5, $FF, $3C, $FF, $FF, $FF, $EF, $EF, $FF, $E0, $EF, $40, $00, $7F, $FF
+    .DB $A8, $C0, $FF, $5A, $A5, $FF, $38, $FF, $FF, $FF, $EF, $EF, $FF, $E0, $EF, $40, $00, $7F, $FF
 
 .ORG $3F00
 marker:

@@ -253,10 +253,11 @@ frames = 60
 id = "rs-gg"
 source = "sms-roms"
 path = "gg.gg"
-sha256 = "2129ff3227f562141101fd978d814685bad9391b67381155aea53ca65c364727"
+sha256 = "e4c13e3a93c02e286b14e52889e61af616637cd76d185c80e2c9ec978d67d15b"
 model = "gg"
 needs = "cpu, vdp, io"
-covers = "The Game Gear's differences: $A8 at $C000; Start on port $00 (bit 7, bit 6 an export console), not an NMI; ports $01-$06 (7 bits at $01, $04 and $06 reading $FF) and $07-$3F reading $FF; the joypad on $C0 and $DC but not $C2; the cartridge's slot and the I/O ports kept on by port $3E; CRAM's 12-bit colours written a word at a time, the odd byte taking the latch the last even byte left; and the 160 x 144 screen's edges; seventeen values shown as rows of blocks on a green background when all are right"
+covers = "The Game Gear's differences: $A8 at $C000; Start on port $00 (bit 7, bit 6 an export console), not an NMI; ports $01-$06 ($01 all 8 bits, $05's bits 0-2 its serial status, $04 and $06 reading $FF) and $07-$3F reading $FF; the joypad on $C0 and $DC but not $C2; the cartridge's slot and the I/O ports kept on by port $3E; CRAM's 12-bit colours written a word at a time, the odd byte taking the latch the last even byte left; and the 160 x 144 screen's edges; seventeen values shown as rows of blocks on a green background when all are right"
 check = "frame"
 frames = 90
 input = "0:16, 20:80"
+override = { mesen = "0x45c7548a", crc = "0x31fd2a3e", result = "-", why = "MesenCE keeps 7 bits of port $01 and all of port $05 as written; Gearsystem and MAME keep all 8 of $01 and take $05's bits 0-2 as the serial status (read only), so MesenCE's frame has a red background (two values wrong) where the sim's is green; the rows otherwise the same" }
