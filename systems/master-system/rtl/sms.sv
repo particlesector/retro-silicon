@@ -50,6 +50,10 @@
 // written there and drops $01's bit 7), $04 reads $FF, and $06 sets the PSG's stereo (audio/sn76489's pan); ports
 // $07-$3F read $FF; of $C0-$FF only $C0/$DC and $C1/$DD read the joypad
 // ports, the rest $FF. Writes to $07 and up decode as the Master System's.
+// Its Z80 starts with SP $DFF0, as a BIOS leaves it, not the chip's $FFFF: Ecco
+// the Dolphin pushes before it sets SP (from $FFFF its pushes change the
+// mapper's banks), and ran on Japanese Game Gears, which have no BIOS; MAME
+// and Gearsystem start it so. The Master System's starts at $FFFF.
 module sms #(
     // Where the CPU's T-states and the VDP's dots fall among the master clock's ticks, and the
     // VDP's start: set against MesenCE's (README)
@@ -127,6 +131,7 @@ module sms #(
     /* verilator lint_on UNUSEDSIGNAL */
     cpu_z80 #(.SAVE_STATE(1'b0)) u_cpu (
         .clk, .rst, .ce,
+        .rst_sp(gg ? 16'hDFF0 : 16'hFFFF),  // the Game Gear's: see above
         .addr(a), .dout, .din, .m1, .mreq, .iorq, .rd, .wr, .rfsh, .halt(cpu_halt),
         .wait_req(1'b0), .irq, .nmi,
         .dbg_pc(cpu_pc), .dbg_boundary(cpu_boundary),

@@ -115,8 +115,9 @@ end
 -- The console as sms_sys starts it, from the first instruction. MesenCE starts its VDP at a random
 -- line (0 to 200) every power-up, and with no BIOS its Z80 as a BIOS leaves it (R 29, SP $DFF0, IM 1);
 -- sms_vdp starts at line 0, and cpu_z80 as the chip resets (every register $FF, SP $FFFF, I and R 0,
--- IM 0). A game that times anything against the display or seeds from R then ran differently each
--- time; the test ROMs' frames are the same either way.
+-- IM 0; a Game Gear's SP $DFF0, as MAME and Gearsystem start it). A game that times anything against
+-- the display or seeds from R then ran differently each time; the test ROMs' frames are the same
+-- either way.
 local pin
 pin = emu.addMemoryCallback(function()
   emu.removeMemoryCallback(pin, emu.callbackType.exec, 0, 0)
@@ -124,7 +125,7 @@ pin = emu.addMemoryCallback(function()
   s["vdp.scanline"], s["vdp.vcounter"] = 0, 0
   for _, r in ipairs({{"a", "b", "c", "d", "e", "h", "l", "flags", "altA", "altB", "altC", "altD", "altE", "altH",
                        "altL", "altFlags", "ixh", "ixl", "iyh", "iyl"}}) do s["cpu." .. r] = 255 end
-  s["cpu.sp"], s["cpu.i"], s["cpu.r"], s["cpu.im"] = 65535, 0, 0, 0
+  s["cpu.sp"], s["cpu.i"], s["cpu.r"], s["cpu.im"] = gg and 0xDFF0 or 65535, 0, 0, 0
   -- The Game Gear's link port as the hardware starts it: MesenCE 2.2.1 has $01 and $02 the other way
   -- round ($FF and $7F).
   if gg then s["memoryManager.ggExtData"], s["memoryManager.ggExtConfig"] = 0x7F, 0xFF end

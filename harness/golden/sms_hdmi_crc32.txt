@@ -4,4 +4,4 @@
 # (make_sms_hdmi_sim). Every board that runs it must give these.
 vdptest-data 0x95990a57
 rs-tune 0xa657a353
-rs-gg 0x076f509a
+rs-gg 0xa126ee52

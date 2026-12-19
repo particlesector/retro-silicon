@@ -16,7 +16,7 @@ The Master System has no wait states, so the CPU's `wait_req` is low.
 - **`START_CYCLE` = 3:** the VDP starts at dot 3 of line 0 (MesenCE's comment puts its own at 1, from the CPU's start), so the counters the CPU reads come out as MesenCE's.
 - **/INT a T-state late:** the VDP's interrupt reaches the CPU a T-state after it rises, keeping it as far from the port accesses as MesenCE has it. Without it, the misc page's two "IRQ HCount" tests fail.
 
-`CPU_PHASE` and `DOT_PHASE` pick the master tick each T-state and dot falls on; 0 for both matches. MesenCE starts its VDP at a random line (0 to 200) each run, and with no BIOS its Z80 as a BIOS leaves it (R 29, SP $DFF0). Here the VDP starts at line 0 (`START_LINE`) and the Z80 as the chip resets, and `sms_frames.py` starts MesenCE the same way: the test ROMs' frames don't depend on the start, but a game that seeds its random numbers from timing or R does.
+`CPU_PHASE` and `DOT_PHASE` pick the master tick each T-state and dot falls on; 0 for both matches. MesenCE starts its VDP at a random line (0 to 200) each run, and with no BIOS its Z80 as a BIOS leaves it (R 29, SP $DFF0). Here the VDP starts at line 0 (`START_LINE`) and the Z80 as the chip resets, but for a Game Gear's SP, $DFF0 (`cpu_z80`'s `rst_sp`: Ecco the Dolphin pushes before it sets SP, and ran on Japanese Game Gears, which have no BIOS; MAME and Gearsystem start it so), and `sms_frames.py` starts MesenCE the same way: the test ROMs' frames don't depend on the start, but a game that seeds its random numbers from timing or R does.
 
 ## The memory map
 

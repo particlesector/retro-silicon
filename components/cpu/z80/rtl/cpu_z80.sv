@@ -35,6 +35,7 @@ module cpu_z80 #(
 ) (
     input  logic        clk,
     input  logic        rst,        // synchronous; PC, I, R, IFF1, IFF2 and IM start at 0
+    input  logic [15:0] rst_sp,     // the SP a reset sets: $FFFF as the chip, or what a system's start leaves
     input  logic        ce,         // one T-state per clock with ce high
 
     output logic [15:0] addr,
@@ -1014,7 +1015,7 @@ module cpu_z80 #(
         if (rst) begin
             g <= '1;  // AF and the rest $FFFF, as the chip is usually found
             s <= '1;
-            sp <= 16'hFFFF; pc <= 16'h0000; wz <= 16'h0000;
+            sp <= rst_sp; pc <= 16'h0000; wz <= 16'h0000;
             ri_ <= 8'd0; rr <= 8'd0;
             iff1 <= 1'b0; iff2 <= 1'b0; im <= 2'd0;
             q <= 8'd0; p <= 1'b0; eil <= 1'b0; halt_r <= 1'b0;

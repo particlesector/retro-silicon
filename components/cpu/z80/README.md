@@ -41,7 +41,8 @@ Module `cpu_z80`.
 
 | Port | Dir | Width | Meaning |
 | --- | --- | --- | --- |
-| `clk`, `rst` | in | 1 | Clock; synchronous reset. Afterwards PC, I, R, IFF1, IFF2 and IM are 0, every other register is $FFFF, and the first fetch is from $0000 |
+| `clk`, `rst` | in | 1 | Clock; synchronous reset. Afterwards PC, I, R, IFF1, IFF2 and IM are 0, SP is `rst_sp`, every other register is $FFFF, and the first fetch is from $0000 |
+| `rst_sp` | in | 16 | The SP a reset sets: $FFFF as the chip resets, or what a system's start leaves (the Game Gear's $DFF0, `systems/master-system`) |
 | `ce` | in | 1 | One T-state per clock with `ce` high |
 | `addr` | out | 16 | The address bus |
 | `dout`, `din` | out, in | 8 | Data written; data read (and an acknowledge's vector) |

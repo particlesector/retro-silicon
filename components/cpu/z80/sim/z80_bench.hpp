@@ -41,8 +41,11 @@ public:
     uint8_t vector = 0xFF;  // the byte read in an interrupt acknowledge
     uint64_t tstates = 0;
 
-    Z80Bench() : ctx(std::make_unique<VerilatedContext>()), m(std::make_unique<Vcpu_z80>(ctx.get())) {
+    // rst_sp: the SP the reset sets ($FFFF as the chip resets).
+    explicit Z80Bench(uint16_t rst_sp = 0xFFFF)
+        : ctx(std::make_unique<VerilatedContext>()), m(std::make_unique<Vcpu_z80>(ctx.get())) {
         m->ce = 0;
+        m->rst_sp = rst_sp;
         m->rst = 1;
         clock();
         m->rst = 0;

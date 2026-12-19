@@ -27,9 +27,14 @@
 ;   I/O ports off on a Master System, not on a Game Gear), and port $DC: $E0, $EF
 ;   port $00 at frame 40, Start held: $40
 ;   the NMIs taken (Start isn't Pause): 0
+;   SP at the start, low byte then high: $F0, $DF (with no BIOS, the Game Gear
+;     starts its Z80 with SP $DFF0, as a BIOS leaves it, not the chip's $FFFF:
+;     Ecco the Dolphin pushes before it sets SP, and ran on Japanese Game Gears,
+;     which have no BIOS; MAME and Gearsystem start it so)
+;     (shown last, under the start's ports $01 and $02)
 ; Each shows as a row of 8 blocks (white a 1, grey a 0): the first 17 on
-; screen rows 3-19, the start's ports $01 and $02 on rows 16-17 beside them,
-; on a green background when all 19 are as above, red when one isn't. Beside
+; screen rows 3-19, the start's ports $01 and $02 and SP on rows 16-19 beside
+; them, on a green background when all 21 are as above, red when one isn't. Beside
 ; them, colours 3-15 as a column of blocks (12-bit: red c, green 15 - c, blue
 ; 5c mod 16), colour 14 written with the latch an even address left (colour
 ; 15's, $34, with $0F at colour 14's odd address: $F34), and white columns at
@@ -48,16 +53,17 @@ BANKS 2
 .EMPTYFILL $00
 
 .ENUM $C100
-res     DSB 19          ; the values read
+res     DSB 21          ; the values read
 nmis    DB              ; the NMIs taken
 .ENDE
 .DEFINE N 17           ; the values in the first column of rows
-.DEFINE NALL 19
+.DEFINE NALL 21
 
 .BANK 0 SLOT 0
 .ORG $0000
     di
     im 1
+    ld (res + 19), sp   ; SP as the console starts it
     ld sp, $DFF0
     jp main
 
@@ -222,7 +228,7 @@ ramp_tile:
     ld a, e
     cp 16
     jr nz, ramp
-    ; Value n's row: columns 8-15 of row 3 + n; the last two in columns 17-24 of rows 16-17
+    ; Value n's row: columns 8-15 of row 3 + n; the last four in columns 17-24 of rows 16-19
     ld ix, res
     ld hl, $3800 + (3 * 32 + 8) * 2
     ld c, N
@@ -350,7 +356,7 @@ vdp_regs:
 vdp_regs_end:
 
 want:
-    .DB $A8, $C0, $FF, $5A, $A5, $FF, $38, $FF, $FF, $FF, $EF, $EF, $FF, $E0, $EF, $40, $00, $7F, $FF
+    .DB $A8, $C0, $FF, $5A, $A5, $FF, $38, $FF, $FF, $FF, $EF, $EF, $FF, $E0, $EF, $40, $00, $7F, $FF, $F0, $DF
 
 .ORG $3F00
 marker:
