@@ -67,11 +67,12 @@ Mapper mapper_for(const std::vector<uint8_t>& rom) {
     return rom.size() <= 0xC000 ? kNoMapper : kSega;
 }
 
-std::optional<std::string> Console::load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav) {
+std::optional<std::string> Console::load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav, bool gg) {
     int log2 = 13;
     while ((size_t{1} << log2) < rom.size()) log2++;
     if (log2 > c_.peek(kRegs + kRomRoom, 1)[0]) return std::string(kNoRoom);
-    put32(kRomLog2, static_cast<uint32_t>(log2) | static_cast<uint32_t>(mapper_for(rom)) << 8, 2);
+    // The ROM's size, its mapper and the model (a Game Gear), written while held in reset.
+    put32(kRomLog2, static_cast<uint32_t>(log2) | static_cast<uint32_t>(mapper_for(rom)) << 8 | uint32_t{gg} << 16, 3);
     std::vector<uint8_t> padded(rom);
     padded.resize(size_t{1} << log2, 0xFF);
     const std::vector<uint8_t>& image = padded;
@@ -375,7 +376,8 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
     };
 
     try {
-        if (g.model != "sms") return finish("a ROM for the " + g.model);
+        if (g.model != "sms" && g.model != "gg") return finish("a ROM for the " + g.model);
+        const bool gg = g.model == "gg";
         if (g.check != "frame") return finish("not a frame check: " + g.check);
         auto info = client.info();
         if (info.version != shell::kVersion)
@@ -400,12 +402,12 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
         if (sav) ram_in = *sav;
         if (g.again) {
             sms.hold_reset();
-            if (auto e = sms.load(rom, &ram_in)) return finish(*e);
+            if (auto e = sms.load(rom, &ram_in, gg)) return finish(*e);
             play();
             ram_in = sms.cart_ram();
         }
         sms.hold_reset();
-        if (auto e = sms.load(rom, sav || g.again ? &ram_in : nullptr)) return finish(*e);
+        if (auto e = sms.load(rom, sav || g.again ? &ram_in : nullptr, gg)) return finish(*e);
         r.bytes = rom.size();
         play();
         const uint32_t got = sms.frames();
@@ -459,7 +461,7 @@ TestResult hdmi_test(Link& link, const Golden& g, const std::vector<uint8_t>& ro
     };
 
     try {
-        if (g.model != "sms") return finish("a ROM for the " + g.model);
+        if (g.model != "sms" && g.model != "gg") return finish("a ROM for the " + g.model);
         if (g.check != "frame") return finish("not a frame check: " + g.check);
         auto info = client.info();
         if (info.version != shell::kVersion)
@@ -470,7 +472,7 @@ TestResult hdmi_test(Link& link, const Golden& g, const std::vector<uint8_t>& ro
                           ": the wrong bitstream is loaded");
         sms.hold_reset();
         sms.pace(false);
-        if (auto e = sms.load(rom)) return finish(*e);
+        if (auto e = sms.load(rom, nullptr, g.model == "gg")) return finish(*e);
         r.bytes = rom.size();
         sms.set_keys(0);
         // The input script as frame_test plays it, without pacing: stopped at a frame limit while

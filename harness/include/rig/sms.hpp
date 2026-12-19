@@ -80,7 +80,8 @@ public:
     // RAM (0s, as MesenCE's RAM starts, or `sav`, a battery save, from its start), sets the ROM's
     // size and its mapper (mapper_for), and checks they read back; an error message if they don't.
     // A ROM bigger than the system's room gives kNoRoom.
-    std::optional<std::string> load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav = nullptr);
+    std::optional<std::string> load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav = nullptr,
+                                    bool gg = false);
     static constexpr const char* kNoRoom = "the system has no room for this cartridge";
     void set_keys(uint8_t keys, uint8_t keys2 = 0);
     void stop_frame(uint32_t n);

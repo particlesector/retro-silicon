@@ -39,6 +39,21 @@
 // After a reset the system zeroes work RAM (`clearing`: hold `ce` low until
 // it ends) and puts $AB at $C000, as MesenCE starts without a BIOS: the value
 // a BIOS leaves of port $3E there, which programs read back.
+//
+// With `gg` (held through and after a reset) it is a Game Gear, as MesenCE
+// has it: $A8 at $C000; the cartridge's slot and the I/O ports always on
+// (port $3E's bits 6 and 2 do nothing); Pause is the Start button, read on
+// port $00 (bit 7, 0 pressed; bit 6 1, an export console), not an NMI; ports
+// $01-$03 and $05 hold what is written (the link port's, not built; from $7F,
+// $FF, $00 and $00), but for $05's bits 0-2, its serial status (read only, 0:
+// nothing sent or received; Gearsystem and MAME, where MesenCE keeps what is
+// written there and drops $01's bit 7), $04 reads $FF, and $06 sets the PSG's stereo (audio/sn76489's pan); ports
+// $07-$3F read $FF; of $C0-$FF only $C0/$DC and $C1/$DD read the joypad
+// ports, the rest $FF. Writes to $07 and up decode as the Master System's.
+// Its Z80 starts with SP $DFF0, as a BIOS leaves it, not the chip's $FFFF: Ecco
+// the Dolphin pushes before it sets SP (from $FFFF its pushes change the
+// mapper's banks), and ran on Japanese Game Gears, which have no BIOS; MAME
+// and Gearsystem start it so. The Master System's starts at $FFFF.
 module sms #(
     // Where the CPU's T-states and the VDP's dots fall among the master clock's ticks, and the
     // VDP's start: set against MesenCE's (README)
@@ -51,6 +66,7 @@ module sms #(
     input  logic        clk,
     input  logic        rst,
     input  logic        ce_m,        // a master clock tick
+    input  logic        gg,          // a Game Gear
     output logic        clearing,    // zeroing work RAM and video RAM after a reset: hold ce_m low until it ends
 
     output logic [15:0] cart_addr,
@@ -74,16 +90,17 @@ module sms #(
     output logic        pix_we,      // a pixel of the picture (sms_vdp)
     output logic [7:0]  pix_x,
     output logic [7:0]  pix_y,
-    output logic [5:0]  pix_color,
+    output logic [11:0] pix_color,
     output logic [8:0]  lines,       // the picture's lines: 192, 224 or 240
     output logic        vid_we,      // the display's window (sms_vdp's)
     output logic [7:0]  vid_x,
     output logic [7:0]  vid_y,
-    output logic [5:0]  vid_color,
+    output logic [11:0] vid_color,
     output logic        vid_end,
     output logic        ce,          // a CPU T-state (for the system's counts)
     output logic        psg_tick,    // the PSG counted, with ce
     output logic [14:0] psg_mix,     // the PSG's channels mixed (audio/sn76489's left mix: the Master System's mono)
+    output logic [14:0] psg_mix_r,   // ...and its right mix (the Game Gear's right side)
     output logic        psg_wr,      // a write to the PSG lands at this clock
     output logic [112:0] psg_state,  // the PSG's state, for the sim's comparison with MesenCE's (sms_roms_test)
     output logic [15:0] cpu_pc,
@@ -114,6 +131,7 @@ module sms #(
     /* verilator lint_on UNUSEDSIGNAL */
     cpu_z80 #(.SAVE_STATE(1'b0)) u_cpu (
         .clk, .rst, .ce,
+        .rst_sp(gg ? 16'hDFF0 : 16'hFFFF),  // the Game Gear's: see above
         .addr(a), .dout, .din, .m1, .mreq, .iorq, .rd, .wr, .rfsh, .halt(cpu_halt),
         .wait_req(1'b0), .irq, .nmi,
         .dbg_pc(cpu_pc), .dbg_boundary(cpu_boundary),
@@ -127,18 +145,36 @@ module sms #(
     // ---- Port $3E (memory control) and port $3F (I/O control) ----
     logic [2:0] mem_ctl;  // port $3E's bits 6, 4 and 2: the cartridge's slot off, work RAM off, I/O off
     logic [7:0] io_ctl;   // bits 3-0 TH-B, TR-B, TH-A, TR-A are inputs; bits 7-4 their levels as outputs
-    wire io_ctl_wr = ce && io_wr && pg == 2'b00 && a[0];
+    wire gg_low    = gg && a[7:0] < 8'h07;   // the Game Gear's ports $00-$06
+    wire io_ctl_wr = ce && io_wr && pg == 2'b00 && a[0] && !gg_low;
     always_ff @(posedge clk)
         if (rst) begin
             mem_ctl <= 3'b000;  // $AB, as a BIOS leaves it for a cartridge
             io_ctl  <= 8'h0F;
-        end else if (ce && io_wr && pg == 2'b00) begin
+        end else if (ce && io_wr && pg == 2'b00 && !gg_low) begin
             if (a[0]) io_ctl <= dout;
             else      mem_ctl <= {dout[6], dout[4], dout[2]};
         end
     wire wram_on = !mem_ctl[1];
-    wire io_on   = !mem_ctl[0];
-    assign cart_en = !mem_ctl[2];
+    wire io_on   = !mem_ctl[0] || gg;
+    assign cart_en = !mem_ctl[2] || gg;
+
+    // ---- The Game Gear's ports $01-$06 ----
+    logic [7:0] gg_ext, gg_cfg, gg_send, gg_ser;
+    wire        pan_wr = ce && io_wr && gg && a[7:0] == 8'h06;
+    always_ff @(posedge clk)
+        if (rst) begin
+            // The hardware's (SMS Power!'s documentation, and Gearsystem's): MesenCE 2.2.1 starts $01 at $FF
+            // and $02 at $7F, which sms_frames.py sets to these.
+            gg_ext <= 8'h7F; gg_cfg <= 8'hFF; gg_send <= 8'h00; gg_ser <= 8'h00;
+        end else if (ce && io_wr && gg)
+            case (a[7:0])
+                8'h01: gg_ext  <= dout;
+                8'h02: gg_cfg  <= dout;
+                8'h03: gg_send <= dout;
+                8'h05: gg_ser  <= {dout[7:3], 3'b000};
+                default: ;
+            endcase
 
     // ---- Work RAM: 8 KB, zeroed after a reset with $AB at $C000 ----
     logic [7:0]  wram [0:8191];
@@ -151,7 +187,7 @@ module sms #(
     assign hi_wram = wram_on || (cart_en && !cart_hi);
     wire   wram_we = clr_ram || (ce && mem_wr && hi && hi_wram);
     always_ff @(posedge clk) begin
-        if (wram_we) wram[clr_ram ? clr_addr : a[12:0]] <= clr_ram ? (clr_addr == '0 ? 8'hAB : 8'h00) : dout;
+        if (wram_we) wram[clr_ram ? clr_addr : a[12:0]] <= clr_ram ? (clr_addr == '0 ? (gg ? 8'hA8 : 8'hAB) : 8'h00) : dout;
         wram_q <= wram[a[12:0]];
     end
     always_ff @(posedge clk)
@@ -192,7 +228,7 @@ module sms #(
     logic [7:0] vdp_rdata;
     logic       pause_tick;
     sms_vdp #(.START_CYCLE(START_CYCLE), .START_LINE(START_LINE)) u_vdp (
-        .clk, .rst, .ce_dot, .clearing(clr_vram),
+        .clk, .rst, .ce_dot, .gg, .clearing(clr_vram),
         .port_cnt(pg == 2'b01), .port_a0(a[0]),
         .port_rd(ce && vdp_port && rd), .port_wr(ce && io_wr && pg == 2'b10),
         .port_wdata(dout), .port_rdata(vdp_rdata), .th_rise,
@@ -213,7 +249,18 @@ module sms #(
         din = 8'hFF;
         if (ack)
             din = 8'hFF;
-        else if (iorq) begin
+        else if (iorq && gg) begin
+            case (a[7:0])
+                8'h00: din = {!keys[6], 1'b1, 6'd0};
+                8'h01: din = gg_ext;
+                8'h02: din = gg_cfg;
+                8'h03: din = gg_send;
+                8'h05: din = gg_ser;
+                8'hC0, 8'hDC: din = port_dc;
+                8'hC1, 8'hDD: din = port_dd;
+                default: if (pg == 2'b01 || pg == 2'b10) din = vdp_rdata;
+            endcase
+        end else if (iorq) begin
             if (pg == 2'b11 && io_on) din = a[0] ? port_dd : port_dc;
             else if (pg == 2'b01 || pg == 2'b10) din = vdp_rdata;
         end else if (hi) begin
@@ -237,7 +284,6 @@ module sms #(
             psg_wdata <= dout;
         end
     assign psg_wr = ce && psg_pend;
-    logic [14:0] psg_mix_r;
     logic [2:0]  p_latch, p_out, p_ctl;
     logic [29:0] p_reload, p_timer;
     logic [9:0]  p_ntimer;
@@ -246,7 +292,7 @@ module sms #(
     logic [3:0]  p_bits;
     logic        p_lfsr_in, p_nout;
     sn76489 #(.TICK_PHASE(PSG_PHASE)) u_psg (
-        .clk, .rst, .ce, .wr(psg_wr), .wdata(psg_wdata), .pan_wr(1'b0), .pan_wdata(8'h00),
+        .clk, .rst, .ce, .wr(psg_wr), .wdata(psg_wdata), .pan_wr, .pan_wdata(dout),
         .tick(psg_tick), .bits(p_bits), .vols(p_vols), .mix_l(psg_mix), .mix_r(psg_mix_r),
         .dbg_latch(p_latch), .dbg_reload(p_reload), .dbg_timer(p_timer), .dbg_out(p_out),
         .dbg_noise_ctl(p_ctl), .dbg_noise_timer(p_ntimer), .dbg_lfsr(p_lfsr), .dbg_lfsr_in(p_lfsr_in),
@@ -260,7 +306,7 @@ module sms #(
     // ---- Pause: the NMI's level, sampled once a frame where MesenCE samples it ----
     always_ff @(posedge clk)
         if (rst) nmi <= 1'b0;
-        else if (pause_tick) nmi <= keys[6];
+        else if (pause_tick) nmi <= keys[6] && !gg;
 
-    wire unused = &{1'b0, rfsh, a[5:1], psg_mix_r, p_bits, p_pan};
+    wire unused = &{1'b0, rfsh, p_bits, p_pan};
 endmodule

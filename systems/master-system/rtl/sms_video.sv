@@ -4,7 +4,10 @@
 // picture in the middle and the border colour above and below) from the
 // system's clock to the pixel clock, three times its size, 768 x 720 in the
 // middle of the display; each 2-bit channel of the VDP's 6-bit colours is
-// spread over 8 bits (0, $55, $AA, $FF); video/hdmi times and encodes it, as
+// spread over 8 bits (0, $55, $AA, $FF), and with `gg` each 4-bit channel of
+// the Game Gear's 12-bit colours (0 to $FF in steps of $11; the system sends
+// black around the Game Gear's screen, which shows 480 x 432 in the middle of
+// the display); video/hdmi times and encodes it, as
 // HDMI with audio: the PSG's 48 kHz samples (`a_*`, on the system's clock)
 // cross to the pixel clock with a toggle, as gb_video's do.
 //
@@ -32,8 +35,9 @@ module sms_video #(
     // The system's clock
     input  logic        clk,
     input  logic        rst,
+    input  logic        gg,       // the colours are the Game Gear's (held)
     input  logic        pix_valid,
-    input  logic [5:0]  pix,
+    input  logic [11:0] pix,
     input  logic [7:0]  pix_x,
     /* verilator lint_off UNUSEDSIGNAL */
     input  logic [7:0]  pix_y,  // the scaler takes the line mod 32
@@ -68,12 +72,14 @@ module sms_video #(
     /* verilator lint_off UNUSEDSIGNAL */
     logic        hact, hline;
     /* verilator lint_on UNUSEDSIGNAL */
-    logic [5:0]  spix;
+    logic [11:0] spix;
+    logic        gg_p;
+    cdc_sync u_gg (.clk(pclk), .d(gg), .q(gg_p));
     logic        son, slate, sover, sok, on_q;
     logic [23:0] rgb;
     logic        packet;
 
-    line_scaler #(.SRC_W(256), .SRC_H(240), .PW(6), .SCALE(3), .X0(X0), .REQ_Y(REQ_Y)) u_scaler (
+    line_scaler #(.SRC_W(256), .SRC_H(240), .PW(12), .SCALE(3), .X0(X0), .REQ_Y(REQ_Y)) u_scaler (
         .s_clk(clk), .s_rst(rst), .s_valid(pix_valid), .s_x(pix_x), .s_y(pix_y[4:0]), .s_pix(pix),
         .s_waiting(waiting), .s_req(req),
         .d_clk(pclk), .d_rst(prst), .d_x(hx), .d_y(hy), .d_pix(spix), .d_on(son),
@@ -84,7 +90,8 @@ module sms_video #(
     endfunction
 
     always_ff @(posedge pclk) begin
-        rgb  <= {spread(spix[1:0]), spread(spix[3:2]), spread(spix[5:4])};
+        rgb  <= gg_p ? {spix[3:0], spix[3:0], spix[7:4], spix[7:4], spix[11:8], spix[11:8]}
+                     : {spread(spix[1:0]), spread(spix[3:2]), spread(spix[5:4])};
         on_q <= son;
     end
 

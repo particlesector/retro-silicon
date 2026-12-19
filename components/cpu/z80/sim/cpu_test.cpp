@@ -56,9 +56,17 @@ TEST_CASE("Z80 starts at $0000 after reset, interrupts off, IM 0") {
     CHECK(r.im == 0);
     CHECK(r.i == 0);
     CHECK(r.r == 0);
+    CHECK(r.sp == 0xFFFF);
     TState t = b.tick();
     CHECK(t.addr == 0x0000);
     CHECK(t.m1);
+}
+
+TEST_CASE("Z80 reset sets SP from rst_sp (a system's start, as the Game Gear's $DFF0)") {
+    Z80Bench b(0xDFF0);
+    REQUIRE(b.boundary());
+    CHECK(b.regs().sp == 0xDFF0);
+    CHECK(b.regs().pc == 0x0000);
 }
 
 TEST_CASE("Z80 IM 1: EI's delay, then a 13 T-state acknowledge and a call to $0038") {

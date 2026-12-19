@@ -3,6 +3,7 @@
 # systems/master-system's sms_roms_test (RS_SMS_AUDIO_OUT); the boards must give the same.
 rs-cb 360 0x1349b7b9
 rs-cm 60 0x25064416
+rs-gg 90 0x971cf7e4
 rs-psg 30 0x37976769
 rs-tune 600 0xe3f354f4
 suite-menu 300 0x16db36a4
