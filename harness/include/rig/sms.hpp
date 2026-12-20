@@ -54,11 +54,16 @@ enum Reg : uint32_t {
 };
 
 // sms_cart's mappers.
-enum Mapper : uint8_t { kSega = 0, kCodemasters = 1, kNoMapper = 2 };
+enum Mapper : uint8_t { kSega = 0, kCodemasters = 1, kNoMapper = 2, kEeprom = 3 };
 // The mapper for a ROM, as MesenCE picks it: Codemasters' for a ROM over 32 KB whose header has their
 // checksum and its complement at $7FE6-$7FE9 (adding to $10000), no mapper for a ROM of 48 KB or less,
-// and Sega's for the rest. MesenCE's few MSX and Korean mappers, by the ROM's CRC, aren't here.
+// and Sega's for the rest. MesenCE's few MSX and Korean mappers, by the ROM's CRC, aren't here. Sega's
+// with a 93C46 EEPROM (kEeprom) for the 7 Game Gear games MAME's software list gives one, by their CRCs
+// (MesenCE has none).
 Mapper mapper_for(const std::vector<uint8_t>& rom);
+// The cartridge RAM's bytes the 93C46's 64 words take (each low byte first, as MAME's .nv files); a new
+// chip's are $FF.
+inline constexpr size_t kEepromBytes = 128;
 
 enum Status : uint8_t { kStopped = 1, kRunning = 2, kSdscStop = 4, kHalted = 8, kVideoCrcValid = 16 };
 
@@ -77,11 +82,11 @@ public:
 
     void hold_reset();
     // Writes the cartridge's ROM (filled with $FF to its power-of-2 size, 8 KB at least) and its
-    // RAM (0s, as MesenCE's RAM starts, or `sav`, a battery save, from its start), sets the ROM's
-    // size and its mapper (mapper_for), and checks they read back; an error message if they don't.
-    // A ROM bigger than the system's room gives kNoRoom.
+    // RAM (0s, as MesenCE's RAM starts, with a new EEPROM's $FFs for kEeprom, or `sav`, a battery save,
+    // from its start), sets the ROM's size and its mapper (`mapper`, or mapper_for), and checks they
+    // read back; an error message if they don't. A ROM bigger than the system's room gives kNoRoom.
     std::optional<std::string> load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav = nullptr,
-                                    bool gg = false);
+                                    bool gg = false, std::optional<Mapper> mapper = std::nullopt);
     static constexpr const char* kNoRoom = "the system has no room for this cartridge";
     void set_keys(uint8_t keys, uint8_t keys2 = 0);
     void stop_frame(uint32_t n);
@@ -137,6 +142,7 @@ struct Golden {
     bool again = false;              // run twice, the second time from the cartridge RAM the first left
     std::string sav;                 // or power up with this battery save (beside the ROM; sav=)
     std::optional<uint32_t> savcrc;  // the cartridge RAM's CRC-32 (32 KB) at the end
+    bool eeprom = false;             // the cartridge has a 93C46 (kEeprom), for a ROM mapper_for doesn't know
 };
 constexpr uint32_t kMargin = 30;  // sms_frames.py's frames from a result to its golden frame
 std::vector<Golden> load_golden(const std::string& file);

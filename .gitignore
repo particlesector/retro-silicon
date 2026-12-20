@@ -4,3 +4,4 @@ build/
 *.fst
 __pycache__/
 testroms/sms/*.sms
+testroms/sms/*.gg

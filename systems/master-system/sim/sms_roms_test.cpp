@@ -51,7 +51,7 @@ namespace {
 namespace fs = std::filesystem;
 
 // What the system has so far (the manifest's `needs`; harness's rig::sms::system_has() is the same).
-const std::set<std::string> kHas = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt", "psg"};
+const std::set<std::string> kHas = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt", "psg", "eeprom"};
 constexpr long kShortFrames = 3000;
 
 struct Rom {
@@ -59,7 +59,8 @@ struct Rom {
     long frames = 0;
     int lines = 0;
     uint32_t crc = 0;
-    bool gg = false;  // model gg: a Game Gear
+    bool gg = false;      // model gg: a Game Gear
+    bool eeprom = false;  // a 93C46 on the cartridge (the line's `eeprom`)
     std::set<std::string> needs;
 };
 
@@ -114,7 +115,7 @@ std::map<std::string, std::set<std::string>> read_needs(const std::string& file)
     return out;
 }
 
-// The golden list's lines: id model frames lines crc check result path [input=...].
+// The golden list's lines: id model frames lines crc check result path [input=...] [eeprom].
 std::vector<Rom> read_golden(const std::string& file, const std::map<std::string, std::set<std::string>>& needs) {
     std::vector<Rom> out;
     std::ifstream in(file);
@@ -128,8 +129,10 @@ std::vector<Rom> read_golden(const std::string& file, const std::map<std::string
         r.crc = static_cast<uint32_t>(std::stoul(crc, nullptr, 16));
         r.gg = model == "gg";
         for (size_t i; (i = r.path.find("%20")) != std::string::npos;) r.path.replace(i, 3, " ");
-        while (s >> extra)
+        while (s >> extra) {
             if (extra.rfind("input=", 0) == 0) r.input = extra.substr(6);
+            if (extra == "eeprom") r.eeprom = true;
+        }
         auto it = needs.find(r.id);
         if (it != needs.end()) r.needs = it->second;
         out.push_back(r);
@@ -185,9 +188,10 @@ std::string psg_state(const VlWide<4>& w) {
 // Runs from power-up until `limit` frames have ended (or, `zex`, the SDSC console's "suspend
 // emulation"), with the input script, keeping the frames `want` asks for. With `gg`, a Game Gear,
 // whose frames are its screen: the middle 160 x 144 of the display's window, as sms_sys takes them.
+// With `eeprom`, the cartridge has a 93C46 (mapper_for gives it to the games it knows).
 Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
         const std::vector<std::pair<long, uint8_t>>& input = {}, const std::set<long>& want = {},
-        bool gg = false) {
+        bool gg = false, bool eeprom = false) {
     auto ctx = std::make_unique<VerilatedContext>();
     auto m = std::make_unique<Vsms_cart_top>(ctx.get());
     int log2 = 13;
@@ -208,18 +212,19 @@ Run run(const std::vector<uint8_t>& image, long limit, bool trace, bool zex,
 
     Run r;
     m->rom_log2 = static_cast<uint8_t>(log2);
-    m->mapper = rig::sms::mapper_for(image);
+    m->mapper = eeprom ? rig::sms::kEeprom : rig::sms::mapper_for(image);
     m->gg = gg;
     m->keys = 0;
     m->keys2 = 0;
     m->ce_m = 0;
-    // Cartridge RAM zeroed (MesenCE's power-up: its RAM all 0s), through the shell port in reset.
+    // Cartridge RAM zeroed (MesenCE's power-up: its RAM all 0s), through the shell port in reset; a
+    // 93C46's words a new chip's $FFFF.
     m->rst = 1;
     m->sh_sel = 1;
     m->sh_we = 1;
-    m->sh_wdata = 0;
     for (uint32_t i = 0; i < 32768; i++) {
         m->sh_addr = static_cast<uint16_t>(i);
+        m->sh_wdata = m->mapper == rig::sms::kEeprom && i < rig::sms::kEepromBytes ? 0xFF : 0;
         clock();
     }
     m->sh_we = 0;
@@ -344,7 +349,7 @@ TEST_CASE("Master System: the test ROMs' frames match MesenCE's") {
             for (const auto& g : groups[keys[i]]) { want.insert(g.frames); last = std::max(last, g.frames); }
             runs[i] = image.empty() ? Run{}
                                     : run(image, last, false, false, parse_input(keys[i].second), want,
-                                          groups[keys[i]].front().gg);
+                                          groups[keys[i]].front().gg, groups[keys[i]].front().eeprom);
         });
     for (auto& t : pool) t.join();
 
@@ -491,7 +496,7 @@ TEST_CASE("Master System: the PSG's state at each write matches MesenCE's") {
         REQUIRE(fs::exists(p));
         std::ifstream rf(p, std::ios::binary);
         std::vector<uint8_t> image((std::istreambuf_iterator<char>(rf)), std::istreambuf_iterator<char>());
-        Run r = run(image, want_frames, false, false, parse_input(f->input), {}, f->gg);
+        Run r = run(image, want_frames, false, false, parse_input(f->input), {}, f->gg, f->eeprom);
         uint32_t c = 0xFFFFFFFFu;
         std::ofstream d;
         if (dump) d.open(fs::path(dump) / (id + ".psg"));
