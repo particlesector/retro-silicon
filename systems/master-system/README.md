@@ -57,7 +57,7 @@ Every bit is active low: 0 means pressed (1: is controller 1, 2: is controller 2
 
 ## The VDP (`sms_vdp`)
 
-The 315-5246 in its Master System mode (mode 4), dot by dot, after MesenCE's model of it:
+The 315-5246 in its Master System mode (mode 4), dot by dot, after MesenCE's model of it, and its legacy TMS9918 modes (below):
 
 - **The line:** 342 dots, 262 lines (NTSC). The picture is 256 pixels by 192, 224 or 240 lines (M1, M3 with M2). The V counter reads as the chip's, jumping back at $DA (192 lines) or $EA (224); the H counter, latched on TH, is the dot count halved with its jump from $93 to $E9.
 - **VRAM:** 16 KB in two 8K × 8 banks, even and odd bytes, so the fetches read a 16-bit word at a time on one port (A). The other (B) serves the CPU's slots, its data-port reads and the clear after a reset; it is write-first (a byte written reads back on that clock), as GowinSynthesis can't build a read-before-write port into the GW5A's block RAM.
@@ -69,7 +69,15 @@ The 315-5246 in its Master System mode (mode 4), dot by dot, after MesenCE's mod
 - **`frame_end`:** as the line after the picture starts, where MesenCE's frames end.
 - **The display's window (`vid_*`):** for HDMI, 240 lines of 256 pixels: the picture in the middle, with the border colour on the lines above and below it (24 lines each way at 192 lines, 8 at 224, none at 240), as a TV shows the border. The picture's lines are its pixels as `pix_*` gives them. `vid_end` marks the window's last line's end. A system keeping pace with a display waits there, so the next window's first line always comes 22 lines later, whatever the mode.
 
-Not here: the legacy TMS9918 modes (the VDP draws mode 4 whatever the mode bits), the Master System I's VDP quirks, and PAL.
+**The legacy TMS9918 modes**, with mode 4 off (register 0's bit 2), as MesenCE draws them on a Master System II (F-16 Fighter and F-16 Fighting Falcon play in Graphic II):
+
+- **The background:** Graphic I (a colour byte for each 8 tiles), Graphic II (each third of the screen its own 256 tiles, registers 3 and 4 masking the tables) and Multicolor (4 × 4-pixel blocks), from a name table at register 2's 4 bits (mode 4 ignores bit 0), with no scrolling and no left-column mask. Each 8 dots fetch a name byte, a pattern byte and a colour byte in the dots mode 4 fetches its name word and planes (Multicolor's colour dot is a CPU slot), and the pattern and colour become 4 planes for the same pixel path.
+- **The colours:** each pixel's from the Master System's fixed 16-colour table, not CRAM; colour 0 is register 7's border colour from that table. The border and the blanked display still show CRAM's colour, as in mode 4.
+- **Sprites:** the TMS9918's, 4 bytes each (Y, X, name, the early clock bit and a colour) in a 128-byte table at register 5's 7 bits, their patterns at register 6's 3 bits; 8 × 8 or 16 × 16, zoomed or not. One is evaluated a slot, 4 a line: the fifth sets the overflow flag, and its number is the status's low 5 bits until the status is read. In dots 264-325 each sprite's Y (its row again), X, name, attributes and pattern byte are fetched, and a 16 × 16 sprite's right half (an 8 × 8's last dot is a CPU slot). The early clock bit moves a sprite 32 pixels left; a sprite of colour 0 draws nothing.
+
+`testroms/sms/tms` (`rs-tms-*`) checks all of this in four frames, against MesenCE's.
+
+Not here: the legacy text mode (M1, which no game on hand uses; it draws as Graphic I), the Master System I's VDP quirks, and PAL.
 
 ## The state without a BIOS
 

@@ -5,6 +5,10 @@ rs-cb 360 0x1349b7b9
 rs-cm 60 0x25064416
 rs-gg 90 0x971cf7e4
 rs-psg 30 0x37976769
+rs-tms-g1 188 0x27b226ad
+rs-tms-g2 60 0x25064416
+rs-tms-g2m 124 0x4c037a14
+rs-tms-mc 252 0x17a92fe5
 rs-tune 600 0xe3f354f4
 suite-menu 300 0x16db36a4
 suite-sysinfo 460 0x32d5e470
