@@ -31,11 +31,20 @@
 // No mapper (mapper 2): $0000-$BFFF is the ROM from its start, wrapping at its
 // size, with no registers and no RAM.
 //
+// Sega's with a 93C46 EEPROM (mapper 3, a few Game Gear games', as MAME's
+// software list gives it): the banks as Sega's, but no RAM to map. $FFFC's
+// bit 3 puts the chip (sms_93c46) at $8000 alone: a write there gives its
+// lines (bit 2 CS, bit 1 the clock, bit 0 DI), a read the byte last written
+// with bit 1 set and bit 0 the chip's DO; the rest of $8000-$BFFF is slot 2's
+// ROM. A write of $FFFC with bit 7 set resets the chip. Its 64 words are the
+// RAM's first 128 bytes, each low byte first, for the host to load and save.
+//
 // The RAM isn't cleared on reset: the host loads it through the shell port
 // (`sh_*`) while the system is held in reset, and reads it there then.
 module sms_cart (
     input  logic        clk,
     input  logic        rst,
+    input  logic        tick,        // a CPU T-state (sms_93c46's busy times)
 
     input  logic [15:0] addr,
     input  logic        wr,          // a write lands at this clock (the slot enabled)
@@ -45,7 +54,7 @@ module sms_cart (
     output logic        hi,          // RAM is mapped at $C000-$FFFF
 
     input  logic [4:0]  rom_log2,    // the ROM's size, log2 (13 to 22)
-    input  logic [1:0]  mapper,      // 0 Sega's, 1 Codemasters', 2 none
+    input  logic [1:0]  mapper,      // 0 Sega's, 1 Codemasters', 2 none, 3 Sega's with a 93C46
     output logic [21:0] rom_addr,    // the ROM's byte at addr...
     input  logic [7:0]  rom_q,       // ...a clock after it came
 
@@ -55,7 +64,8 @@ module sms_cart (
     input  logic        sh_sel,      // the shell has the RAM's port (the system held in reset)
     output logic [7:0]  sh_q
 );
-    wire sega = mapper == 2'd0;
+    wire ee   = mapper == 2'd3;
+    wire sega = mapper == 2'd0 || ee;
     wire cm   = mapper == 2'd1;
     logic [2:0] ctl;  // $FFFC's bits 4-2
     logic [7:0] bank0, bank1, bank2;
@@ -94,18 +104,36 @@ module sms_cart (
     wire [21:0] mask = ~(22'h3FFFFF << rom_log2);
     assign rom_addr = {bank, addr[13:0]} & mask;
 
+    // ---- The EEPROM ----
+    wire       at_ee = ee && ctl[1] && addr == 16'h8000;  // $FFFC's bit 3 on
+    logic [7:2] ee_lines;  // the byte last written there (its bits 1-0 read otherwise)
+    logic       ee_do, ee_we, ee_rd;
+    logic [6:0] ee_a;
+    logic [7:0] ee_d;
+    always_ff @(posedge clk) begin
+        if (rst) ee_lines <= '0;
+        else if (wr && at_ee) ee_lines <= wdata[7:2];
+        ee_rd <= at_ee;
+    end
+    sms_93c46 u_ee (
+        .clk, .rst(rst || !ee), .tick,
+        .wr(wr && at_ee), .lines(wdata[2:0]),
+        .reset(wr && ee && addr == 16'hFFFC && wdata[7]),
+        .dout(ee_do),
+        .hold(sh_sel), .mem_we(ee_we), .mem_a(ee_a), .mem_d(ee_d), .mem_q(ram_q));
+
     // ---- The RAM ----
-    wire        lo_ram = addr[15:14] == 2'b10 && ctl[1];
-    assign      hi     = ctl[2];
-    wire        hi_ram = addr[15:14] == 2'b11 && ctl[2];
-    wire [14:0] ram_a  = {ctl[0] ^ addr[14], addr[13:0]};  // $C000 takes the other bank
-    wire        ram_we = wr && (lo_ram || (hi_ram && hi_wr));
+    wire        lo_ram = !ee && addr[15:14] == 2'b10 && ctl[1];
+    assign      hi     = !ee && ctl[2];
+    wire        hi_ram = !ee && addr[15:14] == 2'b11 && ctl[2];
+    wire [14:0] ram_a  = ee ? {8'd0, ee_a} : {ctl[0] ^ addr[14], addr[13:0]};  // $C000 takes the other bank
+    wire        ram_we = ee ? ee_we : wr && (lo_ram || (hi_ram && hi_wr));
     logic [7:0] ram [0:32767];
     logic [7:0] ram_q;
     always_ff @(posedge clk) begin
-        if (sh_sel ? sh_we : ram_we) ram[sh_sel ? sh_addr : ram_a] <= sh_sel ? sh_wdata : wdata;
+        if (sh_sel ? sh_we : ram_we) ram[sh_sel ? sh_addr : ram_a] <= sh_sel ? sh_wdata : ee ? ee_d : wdata;
         ram_q <= ram[sh_sel ? sh_addr : ram_a];
     end
     assign sh_q  = ram_q;
-    assign rdata = lo_ram || hi_ram ? ram_q : rom_q;
+    assign rdata = ee_rd ? {ee_lines[7:2], 1'b1, ee_do} : lo_ram || hi_ram ? ram_q : rom_q;
 endmodule

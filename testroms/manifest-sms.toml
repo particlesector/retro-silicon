@@ -307,3 +307,19 @@ needs = "cpu, vdp"
 covers = "Multicolor (each name entry 4 x 4-pixel blocks of colour, two rows of them from each pattern byte), 8 x 8 sprites"
 check = "frame"
 frames = 252
+
+# The 93C46 EEPROM some Game Gear cartridges save to (The Majors Pro Baseball, World Series Baseball
+# and '95 among Chris's games), beside Sega's mapper. MesenCE has no EEPROM (its frame is the chip
+# missing); the frame is the sim's, each value as MAME's 93C46 gives it.
+[[rom]]
+id = "rs-ggee"
+source = "sms-roms"
+path = "ggee.gg"
+sha256 = "15f9a6b8f016b443166f0e4a0e7c1a3d294b751e3b840c03c1d71775be8aa940"
+model = "gg"
+needs = "cpu, vdp, io, eeprom"
+eeprom = true
+covers = "The 93C46 EEPROM at $8000 with $FFFC's bit 3: DO with CS low and high, a new chip's $FFFF, a write dropped while locked and taken unlocked, the busy time (DO low, polled until ready, about 1.75 ms), read, a start bit dropped while busy, CS and the clock rising at once giving no start bit, 1s after a word's 16 bits, erase, erase all, write all (ANDed), $FFFC's bit 7 ending the busy time, lock; twenty-four values shown as rows of blocks on a green background when all but the poll count are right"
+check = "frame"
+frames = 60
+override = { mesen = "0xacb134eb", crc = "0xb0750150", result = "-", why = "MesenCE has no 93C46 (and no RAM at $8000 until bit 3 of $FFFC maps it): its frame is red with every value the chip would give wrong, as the core's was without it; the sim's frame is green, its 24 values as MAME's 93C46 (machine/eepromser.cpp, bus/sega8/rom.cpp) gives them, checked by hand, the busy time 150 polls" }

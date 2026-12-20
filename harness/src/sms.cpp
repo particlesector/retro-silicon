@@ -60,6 +60,13 @@ uint32_t Console::get32(uint32_t reg) {
 void Console::hold_reset() { put32(kCtrl, 2, 1); }
 
 Mapper mapper_for(const std::vector<uint8_t>& rom) {
+    // MAME's gamegear.xml, its `eeprom` slot: The Majors Pro Baseball, Nomo's World Series Baseball,
+    // Pro Yakyuu GG League and '94, World Series Baseball '95, World Series Baseball v1 and v0.
+    static constexpr uint32_t kEepromCrcs[] = {0x36ebcd6d, 0x4ed45bda, 0xa1a19135, 0x2da8e943,
+                                               0x578a8a38, 0xbb38cfd7, 0x3d8d0dd6};
+    Crc32 c;
+    c.update(rom);
+    if (std::ranges::find(kEepromCrcs, c.value()) != std::end(kEepromCrcs)) return kEeprom;
     if (rom.size() > 0x8000) {
         const uint32_t sum = rom[0x7FE6] | rom[0x7FE7] << 8, complement = rom[0x7FE8] | rom[0x7FE9] << 8;
         if (sum + complement == 0x10000) return kCodemasters;
@@ -67,16 +74,19 @@ Mapper mapper_for(const std::vector<uint8_t>& rom) {
     return rom.size() <= 0xC000 ? kNoMapper : kSega;
 }
 
-std::optional<std::string> Console::load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav, bool gg) {
+std::optional<std::string> Console::load(const std::vector<uint8_t>& rom, const std::vector<uint8_t>* sav, bool gg,
+                                         std::optional<Mapper> mapper) {
+    const Mapper m = mapper ? *mapper : mapper_for(rom);
     int log2 = 13;
     while ((size_t{1} << log2) < rom.size()) log2++;
     if (log2 > c_.peek(kRegs + kRomRoom, 1)[0]) return std::string(kNoRoom);
     // The ROM's size, its mapper and the model (a Game Gear), written while held in reset.
-    put32(kRomLog2, static_cast<uint32_t>(log2) | static_cast<uint32_t>(mapper_for(rom)) << 8 | uint32_t{gg} << 16, 3);
+    put32(kRomLog2, static_cast<uint32_t>(log2) | static_cast<uint32_t>(m) << 8 | uint32_t{gg} << 16, 3);
     std::vector<uint8_t> padded(rom);
     padded.resize(size_t{1} << log2, 0xFF);
     const std::vector<uint8_t>& image = padded;
     std::vector<uint8_t> ram(kCartRamSize, 0);
+    if (m == kEeprom) std::fill_n(ram.begin(), kEepromBytes, 0xFF);
     if (sav) std::copy_n(sav->begin(), std::min(sav->size(), ram.size()), ram.begin());
     for (auto [addr, data, what] : {std::tuple{kCart, &image, "cartridge"}, std::tuple{kCartRam, static_cast<const std::vector<uint8_t>*>(&ram), "cartridge RAM"}}) {
         c_.write(addr, *data);
@@ -178,6 +188,7 @@ std::vector<Golden> load_golden(const std::string& file) {
         g.path = spaces(g.path);
         for (std::string extra; s >> extra;) {
             if (extra == "again") g.again = true;
+            if (extra == "eeprom") g.eeprom = true;
             if (extra.rfind("sav=", 0) == 0) g.sav = spaces(extra.substr(4));
             if (extra.rfind("savcrc=", 0) == 0) g.savcrc = static_cast<uint32_t>(std::stoul(extra.substr(7), nullptr, 16));
             if (extra.rfind("input=", 0) != 0) continue;
@@ -229,7 +240,7 @@ std::map<std::string, std::set<std::string>> load_needs(const std::string& manif
 }
 
 const std::set<std::string>& system_has() {
-    static const std::set<std::string> has = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt", "psg"};
+    static const std::set<std::string> has = {"cpu", "cart ram", "vdp", "io", "memory control", "line interrupt", "psg", "eeprom"};
     return has;
 }
 
@@ -378,6 +389,7 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
     try {
         if (g.model != "sms" && g.model != "gg") return finish("a ROM for the " + g.model);
         const bool gg = g.model == "gg";
+        const std::optional<Mapper> ee = g.eeprom ? std::optional<Mapper>(kEeprom) : std::nullopt;
         if (g.check != "frame") return finish("not a frame check: " + g.check);
         auto info = client.info();
         if (info.version != shell::kVersion)
@@ -402,12 +414,12 @@ TestResult frame_test(Link& link, const Golden& g, const std::vector<uint8_t>& r
         if (sav) ram_in = *sav;
         if (g.again) {
             sms.hold_reset();
-            if (auto e = sms.load(rom, &ram_in, gg)) return finish(*e);
+            if (auto e = sms.load(rom, &ram_in, gg, ee)) return finish(*e);
             play();
             ram_in = sms.cart_ram();
         }
         sms.hold_reset();
-        if (auto e = sms.load(rom, sav || g.again ? &ram_in : nullptr, gg)) return finish(*e);
+        if (auto e = sms.load(rom, sav || g.again ? &ram_in : nullptr, gg, ee)) return finish(*e);
         r.bytes = rom.size();
         play();
         const uint32_t got = sms.frames();

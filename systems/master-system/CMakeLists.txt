@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 rs_component(sms_vdp RTL rtl/sms_vdp.sv)
 rs_component(sms RTL rtl/sms.sv DEPENDS cpu_z80 sms_vdp sn76489)
-rs_component(sms_cart RTL rtl/sms_cart.sv)
+rs_component(sms_93c46 RTL rtl/sms_93c46.sv)
+rs_component(sms_cart RTL rtl/sms_cart.sv DEPENDS sms_93c46)
 rs_component(sms_video RTL rtl/sms_video.sv DEPENDS line_scaler hdmi por cdc_sync crc32)
 rs_component(sms_sys RTL rtl/sms_sys.sv DEPENDS sms sms_cart sms_video por clock_enable crc32 test_shell resampler)
 rs_component(sms_sdram RTL rtl/sms_sdram.sv DEPENDS sms_sys sdram_ctrl por)

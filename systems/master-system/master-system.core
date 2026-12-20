@@ -1,13 +1,14 @@
 CAPI=2:
 # SPDX-License-Identifier: Apache-2.0
 name: retro-silicon:system:master-system:0.1.0
-description: The Sega Master System (an export Master System II, no BIOS) - the Z80 on the console's memory map with its work RAM, the memory and I/O control ports, the joypad ports, Pause, the SDSC debug console and the VDP (sms_vdp, mode 4) - a Sega-mapper cartridge with its RAM (sms_cart), and sms_sys, the system under the test shell, with its picture on HDMI (sms_video); sms_sdram and sms_axi put the cartridge's ROM in an SDRAM or behind AXI
+description: The Sega Master System (an export Master System II, no BIOS) - the Z80 on the console's memory map with its work RAM, the memory and I/O control ports, the joypad ports, Pause, the SDSC debug console and the VDP (sms_vdp, mode 4) - a Sega-mapper cartridge with its RAM or a 93C46 EEPROM (sms_cart, sms_93c46), and sms_sys, the system under the test shell, with its picture on HDMI (sms_video); sms_sdram and sms_axi put the cartridge's ROM in an SDRAM or behind AXI
 
 filesets:
   rtl:
     files:
       - rtl/sms_vdp.sv
       - rtl/sms.sv
+      - rtl/sms_93c46.sv
       - rtl/sms_cart.sv
       - rtl/sms_video.sv
       - rtl/sms_sys.sv

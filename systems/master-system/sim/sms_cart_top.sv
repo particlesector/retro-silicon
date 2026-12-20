@@ -59,7 +59,7 @@ module sms_cart_top (
         .cpu_pc, .cpu_boundary, .cpu_halt);
 
     sms_cart u_cart (
-        .clk, .rst,
+        .clk, .rst, .tick(ce),
         .addr(cart_addr), .wr(cart_wr), .hi_wr(cart_hi_wr), .wdata(cart_wdata), .rdata(cart_rdata), .hi(cart_hi),
         .rom_log2, .mapper, .rom_addr, .rom_q,
         .sh_we, .sh_addr, .sh_wdata, .sh_sel, .sh_q);

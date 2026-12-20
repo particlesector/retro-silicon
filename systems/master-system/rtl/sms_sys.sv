@@ -93,7 +93,7 @@ module sms_sys #(
     logic [6:0]  keys;        // 24: controller 1 and Pause, 1 pressed (sms's `keys`)
     logic [5:0]  keys2;       // 25: controller 2
     logic [4:0]  rom_log2;    // 50: the cartridge's ROM's size, log2
-    logic [1:0]  mapper;      // 51: its mapper, 0 Sega's, 1 Codemasters', 2 none (sms_cart)
+    logic [1:0]  mapper;      // 51: its mapper, 0 Sega's, 1 Codemasters', 2 none, 3 Sega's with a 93C46 (sms_cart)
     logic        gg;          // 52: a Game Gear
 
     wire rst = por_rst || ctrl[1];
@@ -181,7 +181,7 @@ module sms_sys #(
     // The shell writes the RAM only while the system is held in reset, and reads it then or while
     // the system is stopped at a limit (`ce` low until a shell write lets it run on).
     sms_cart u_cart (
-        .clk, .rst,
+        .clk, .rst, .tick(ce),
         .addr(cart_addr), .wr(cart_wr), .hi_wr(cart_hi_wr), .wdata(cart_wdata), .rdata(cart_rdata), .hi(cart_hi),
         .rom_log2, .mapper, .rom_addr(rom_full), .rom_q,
         .sh_we(rst && sh_cram && s_we && !s_ack), .sh_addr(s_addr[14:0]), .sh_wdata(s_wdata),

@@ -4,6 +4,7 @@
 rs-cb 360 0x1349b7b9
 rs-cm 60 0x25064416
 rs-gg 90 0x971cf7e4
+rs-ggee 60 0x25064416
 rs-psg 30 0x37976769
 rs-tms-g1 188 0x27b226ad
 rs-tms-g2 60 0x25064416

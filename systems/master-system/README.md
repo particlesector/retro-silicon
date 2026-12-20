@@ -1,6 +1,6 @@
 # Master System
 
-The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM, Codemasters' mapper, or no mapper. With `gg` the same core is a Game Gear (below).
+The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM or a 93C46 EEPROM, Codemasters' mapper, or no mapper. With `gg` the same core is a Game Gear (below).
 
 Module `sms`. **In progress** (S5 of the rig's Master System roadmap). ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM. FluBBa's SMS VDP Test and sverx's SMS Test Suite give MesenCE's frames, and the PSG has MesenCE's state at every write of our own PSG test ROM (below).
 
@@ -100,7 +100,8 @@ The Game Gear is the Master System's chips in a handheld, with a different palet
 
 ## The cartridge (`sms_cart`)
 
-Three 16 KB slots hold the ROM, banked by one of three mappers (`mapper`). The host picks it as MesenCE does (`rig::sms::mapper_for`):
+Three 16 KB slots hold the ROM, banked by one of four mappers (`mapper`). The host picks it as MesenCE does (`rig::sms::mapper_for`), but for the EEPROM:
+- **Sega's with a 93C46 EEPROM (3)** for the 7 Game Gear games MAME's software list gives one (`eeprom`), by their CRCs: The Majors Pro Baseball, World Series Baseball (v0 and v1), World Series Baseball '95, Nomo's World Series Baseball, and Pro Yakyuu GG League and '94. A golden line's `eeprom` gives a test ROM one. MesenCE has no EEPROM;
 - **Codemasters' (1)** for a ROM over 32 KB whose header has Codemasters' checksum at `$7FE6` and its complement at `$7FE8`, adding to $10000;
 - **no mapper (2)** for any other ROM of 48 KB or less;
 - **Sega's (0)** for the rest.
@@ -125,6 +126,27 @@ This is the 315-5235, plus the 315-5208 and 315-5365, which work alike. There is
 ### Codemasters' mapper
 
 A write anywhere in `$0000-$3FFF`, `$4000-$7FFF` or `$8000-$BFFF` sets that slot's bank, as MesenCE decodes it; the games write `$0000`, `$4000` and `$8000`. All of slot 0 banks, its first 1 KB included. From reset the slots hold banks 0, 1 and 0. Writes to `$FFFC-$FFFF` go only to the console's work RAM. The 8 KB of RAM that one Codemasters game maps at `$A000` (Ernie Els Golf, on the Game Gear) isn't here.
+
+### Sega's mapper with a 93C46 EEPROM
+
+The banks are Sega's mapper's, but there's no RAM to map. `$FFFC`'s bit 3 puts the EEPROM (`sms_93c46`) at `$8000`, that one address only; the rest of `$8000-$BFFF` stays slot 2's ROM. A write there sets the chip's lines: bit 2 CS, bit 1 the clock, bit 0 DI. A read gives the byte last written, with bit 1 set and bit 0 the chip's DO. A write of `$FFFC` with bit 7 set resets the chip: its busy time ends and CS drops. These are MAME's facts (its `sega8_eeprom` cartridge and 93C46).
+
+The 93C46 here is 64 words of 16 bits. With CS high, a 1 on DI at a rising clock is the start bit, then 2 opcode bits and 6 address bits, high bit first:
+
+| Bits | Command |
+| --- | --- |
+| `10 aaaaaa` | Read: DO gives a 0, then the word's 16 bits on the next 16 rising clocks, then 1s |
+| `01 aaaaaa` | Write: 16 data bits follow |
+| `11 aaaaaa` | Erase: the word becomes $FFFF |
+| `00 11xxxx` | Unlock (writes enabled) |
+| `00 00xxxx` | Lock |
+| `00 10xxxx` | Erase all |
+| `00 01xxxx` | Write all: 16 data bits follow, and each word is ANDed with them, as after an erase all |
+
+- **Locked from power-up:** writes and erases do nothing until an unlock.
+- **Busy:** after a write or erase, DO reads 0 (CS high, no command started) until it's done, and no start bit is taken meanwhile: 1.75 ms a write, 1 ms an erase, 8 ms either of all, as MAME times them, counted in CPU T-states.
+- **CS dropping** ends any command. A write that raises CS and the clock at once gives no start bit.
+- **The words** live in the cartridge RAM's first 128 bytes, each low byte first, as MAME's `.nv` files: the host loads and saves them as it does a battery game's RAM, with $FF for a new chip.
 
 ### No mapper
 
@@ -212,7 +234,7 @@ It stops between master ticks, so stopping and starting leave it exactly as if i
 | `0x48` | 4 | Read-only, with `VIDEO`: the CRC-32 of the sample pairs sent to HDMI (left then right, each 16-bit, low byte first) |
 | `0x4C` | 4 | Read-only, with `VIDEO`: the sample pairs sent since reset |
 | `0x50` | 1 | The cartridge's ROM's size, log2 (13 to 22): its banks wrap there |
-| `0x51` | 1 | The cartridge's mapper: 0 Sega's, 1 Codemasters', 2 none |
+| `0x51` | 1 | The cartridge's mapper: 0 Sega's, 1 Codemasters', 2 none, 3 Sega's with a 93C46 |
 | `0x52` | 1 | Bit 0: a Game Gear (`sms`'s `gg`); written while held in reset. Its frames' CRCs (register `18`) are of its screen, 160 × 144 (register `1C`: 144) |
 | `0x54` | 4 | Read-only, with `ROM_EXT`: clocks the CPU has waited on the ROM since reset |
 | `0x5C` | 4 | Read-only: the sound's right side's CRC-32, as register `30`'s (the Game Gear's stereo) |
