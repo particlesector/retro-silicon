@@ -16,3 +16,7 @@ rs-tune sms 600 192 0x5fa4e064 frame - sms-roms/tune.sms
 rs-cb sms 360 192 0xbad03a40 frame - sms-roms/cb.sms
 rs-cm sms 60 192 0x67c6f393 frame - sms-roms/cm.sms
 rs-gg gg 90 144 0x7eb78098 frame - sms-roms/gg.gg input=0:16,20:80
+rs-tms-g2 sms 60 192 0xc2c6a2b4 frame - sms-roms/tms.sms
+rs-tms-g2m sms 124 192 0xb063df05 frame - sms-roms/tms.sms
+rs-tms-g1 sms 188 192 0x9f46e360 frame - sms-roms/tms.sms
+rs-tms-mc sms 252 192 0x30258a6b frame - sms-roms/tms.sms

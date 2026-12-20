@@ -261,3 +261,49 @@ check = "frame"
 frames = 90
 input = "0:16, 20:80"
 override = { mesen = "0x72ae9b9b", crc = "0x7eb78098", result = "-", why = "MesenCE keeps 7 bits of port $01 and all of port $05 as written; Gearsystem and MAME keep all 8 of $01 and take $05's bits 0-2 as the serial status (read only), so MesenCE's frame has a red background (two values wrong) where the sim's is green; the rows otherwise the same" }
+
+# The legacy TMS9918 modes, which F-16 Fighter's and F-16 Fighting Falcon's play screens use; no public test
+# ROM checks them. One ROM, a page every 64 frames, each page a check.
+[[rom]]
+id = "rs-tms-g2"
+source = "sms-roms"
+path = "tms.sms"
+sha256 = "e70bd14c1bf5d2a8ce34375a6c4b9a824a12551e5734721e32f1a1fd08de6345"
+model = "sms"
+needs = "cpu, vdp"
+covers = "Graphic II as F-16 sets it (each third of the screen its own 256 tiles' patterns and colours) with 16 x 16 TMS sprites: 4 a line, the fifth's number and the overflow flag, collision, the early clock bit, a transparent sprite, Y $F8 over the top, X 250 cut at the right edge, Y $D0 ending the table; the colours the Master System's fixed table, the status in the top row"
+check = "frame"
+frames = 60
+
+[[rom]]
+id = "rs-tms-g2m"
+source = "sms-roms"
+path = "tms.sms"
+sha256 = "e70bd14c1bf5d2a8ce34375a6c4b9a824a12551e5734721e32f1a1fd08de6345"
+model = "sms"
+needs = "cpu, vdp"
+covers = "Graphic II with registers 3 and 4 masking the tables (every third the first 256 tiles'), 8 x 8 sprites zoomed"
+check = "frame"
+frames = 124
+
+[[rom]]
+id = "rs-tms-g1"
+source = "sms-roms"
+path = "tms.sms"
+sha256 = "e70bd14c1bf5d2a8ce34375a6c4b9a824a12551e5734721e32f1a1fd08de6345"
+model = "sms"
+needs = "cpu, vdp"
+covers = "Graphic I (a colour byte for each 8 tiles), the name table at register 2's bit 0 ($1C00), 16 x 16 sprites zoomed (32 x 32), their patterns at $3000"
+check = "frame"
+frames = 188
+
+[[rom]]
+id = "rs-tms-mc"
+source = "sms-roms"
+path = "tms.sms"
+sha256 = "e70bd14c1bf5d2a8ce34375a6c4b9a824a12551e5734721e32f1a1fd08de6345"
+model = "sms"
+needs = "cpu, vdp"
+covers = "Multicolor (each name entry 4 x 4-pixel blocks of colour, two rows of them from each pattern byte), 8 x 8 sprites"
+check = "frame"
+frames = 252

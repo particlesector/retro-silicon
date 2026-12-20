@@ -31,8 +31,18 @@
 // from the Game Gear's power-up state, as MesenCE does. The Game Gear's
 // screen is the middle 160 x 144 of the display's window (x 48-207, y 48-191).
 //
-// Not built (MesenCE has them; S3 of the roadmap): the legacy TMS9918 modes
-// (mode 4 off draws mode 4 here), the Master System I's differences, PAL.
+// With mode 4 off (register 0's bit 2) it draws the TMS9918's legacy modes as
+// MesenCE does: Graphic I, Graphic II (with registers 3 and 4's table masks)
+// and Multicolor, in the same dots as mode 4's fetches (Multicolor's colour
+// dot is the CPU's), each pixel from the Master System's fixed 16-colour
+// table rather than CRAM (the border still CRAM's), and the TMS9918's sprites:
+// 4 bytes each in a 128-byte table, evaluated one a slot, 4 a line (the
+// fifth's number in the status's low bits), 8 x 8 or 16 x 16 and zoomed, one
+// colour each, the early clock bit 32 pixels left, colour 0 transparent.
+//
+// Not built (MesenCE has them): the legacy text mode (M1), which no game on
+// hand uses (it draws as Graphic I here), the Master System I's differences,
+// PAL.
 module sms_vdp #(
     parameter int START_CYCLE = 1,  // the dot and line the VDP starts at after a reset
     parameter int START_LINE  = 0
@@ -70,14 +80,21 @@ module sms_vdp #(
     output logic        vid_end     // the window's last line ends
 );
     // The kinds of fetch.
-    typedef enum logic [2:0] {F_NONE, F_NT, F_TILE01, F_TILE23, F_EVAL, F_SPRX, F_SPR01, F_SPR23} fetch_t;
+    typedef enum logic [3:0] {F_NONE, F_NT, F_TILE01, F_TILE23, F_EVAL, F_SPRX, F_SPR01, F_SPR23,
+                              // a legacy mode's sprite fetches: Y, X, name, attributes, its pattern bytes
+                              F_LSY, F_LSX, F_LST, F_LSA, F_LSP0, F_LSP1} fetch_t;
 
     // ---- Registers ----
     logic       m2, mode4, spr_left, line_ie, mask_col, hlock, vlock;  // register 0
     logic       zoom, tall, m3, m1, vbl_ie, disp;                      // register 1
-    logic [3:1] nt;      // register 2: the name table at nt << 10 (bit 0 masked in every mode)
+    logic [3:1] nt;      // register 2: the name table at nt << 10 (bit 0 masked in mode 4)
+    logic       nt0;     // register 2's bit 0 (a legacy mode's name table: {nt, nt0} << 10)
+    logic [7:0] cta;     // register 3: a legacy mode's colour table at cta << 6
+    logic [2:0] pta;     // register 4: a legacy mode's patterns at pta << 11
     logic [5:0] sat;     // register 5: the sprite table at sat << 8
+    logic       sat0;    // register 5's bit 0 (a legacy mode's: {sat, sat0} << 7)
     logic       spg;     // register 6: sprite patterns at $2000 if set
+    logic [1:0] spg_lo;  // register 6's bits 0-1 (a legacy mode's: {spg, spg_lo} << 11)
     logic [3:0] bgc;     // register 7: the border colour (from the sprites' palette)
     logic [7:0] hscroll, vscroll, lcount;  // registers 8, 9, 10
     logic [7:0] hs_latch, vs_latch, lc_latch;
@@ -97,6 +114,9 @@ module sms_vdp #(
     logic [8:0] cyc, line, vcnt;  // the next dot, the line (Scanline), the V counter
 
     wire tall_mode = mode4 && m2 && (m3 || m1);
+    wire leg = !mode4;               // a legacy TMS9918 mode
+    wire mc  = leg && m3;            // Multicolor
+    wire g2  = leg && m2 && !m3;     // Graphic II (else Graphic I)
     assign lines = !tall_mode ? 9'd192 : m3 ? 9'd240 : 9'd224;
     wire [8:0] nt_height = tall_mode ? 9'd256 : 9'd224;
     wire [13:1] nt_base = tall_mode ? {nt[3:2], 11'h380} : {nt[3:1], 10'd0};  // a word address
@@ -138,15 +158,27 @@ module sms_vdp #(
     logic [7:0]  bg_p [0:3][0:3];  // [tile][plane]
     logic        bg_pri [0:3];
     logic        bg_pal [0:3];
+    logic [9:0]  bg_idx;     // a legacy mode's tile (Graphic II: the screen's third in bits 8-9)
+    logic [7:0]  leg_pat;    // its pattern byte, until its colour comes
 
     // ---- Sprites ----
     logic [3:0]  spr_n;      // sprites on this line
     logic signed [9:0] spr_x [0:7];
     logic [7:0]  spr_d [0:7][0:3];
+    // A legacy mode's: sprite j is shifters 2j and 2j + 1 (16 x 16's right half), each one colour.
+    logic [3:0]  sg_col [0:7];
+    logic        spr_lg;     // the line's sprites are 16 x 16
+    logic [3:0]  lrow [0:3];
+    logic [7:0]  lattr [0:3];
+    logic [13:0] lta [0:3];  // the pattern byte's address
+    logic [7:0]  lsx [0:3];  // X
+    logic [4:0]  ovf_idx;    // the fifth sprite's number, the status's low bits
 
     // The fetch being taken this clock (the dot before's).
     fetch_t      tk;
     logic [2:0]  tn;
+    logic        tk_b;       // the fetch's byte: odd (a legacy mode's fetches read bytes)
+    logic        tk_leg, tk_mc;
     logic [1:0]  tg;         // its tile's entry (cyc >> 3, mod 4)
     logic        tk_tall, tk_zoom, tk_left, tk_192, tk_spg;
     logic [8:0]  tk_vcnt;
@@ -215,7 +247,7 @@ module sms_vdp #(
                             3'd0: fk = F_NT;
                             3'd2: if (cyc[4:3] != 2'b00) fk = F_EVAL;
                             3'd4: fk = F_TILE01;
-                            3'd6: fk = F_TILE23;
+                            3'd6: if (!mc) fk = F_TILE23;  // Multicolor's colour is its pattern byte
                             default: ;
                         endcase
                     end else if (cyc[2:0] == 3'd2 && cyc[4:3] != 2'b00)
@@ -226,7 +258,21 @@ module sms_vdp #(
             end else
                 fbv = 1'b1;
         end else if (cyc < 9'd326) begin
-            begin
+            if (leg) begin
+                // A legacy mode's: each sprite's Y, X, name, attributes, pattern, and 16 x 16's right half
+                if (!xline)
+                    case (so)
+                        9'd0, 9'd12, 9'd34, 9'd46:  fk = F_LSY;
+                        9'd2, 9'd14, 9'd36, 9'd48:  fk = F_LSX;
+                        9'd4, 9'd16, 9'd38, 9'd50:  fk = F_LST;
+                        9'd6, 9'd18, 9'd40, 9'd52:  fk = F_LSA;
+                        9'd8, 9'd20, 9'd42, 9'd54:  fk = F_LSP0;
+                        9'd10, 9'd22, 9'd44, 9'd56: if (tall) fk = F_LSP1;
+                        default: ;
+                    endcase
+                fn[2:1] = so < 9'd12 ? 2'd0 : so < 9'd34 ? 2'd1 : so < 9'd46 ? 2'd2 : 2'd3;
+                slot = c_even && fk == F_NONE;
+            end else begin
                 case (so)
                     9'd0, 9'd12, 9'd34, 9'd46: fk = F_SPRX;
                     9'd2, 9'd14, 9'd36, 9'd48: begin fk = F_SPRX; fn[0] = 1'b1; end
@@ -237,8 +283,8 @@ module sms_vdp #(
                     default: ;
                 endcase
                 fn[2:1] = so < 9'd12 ? 2'd0 : so < 9'd34 ? 2'd1 : so < 9'd46 ? 2'd2 : 2'd3;
+                slot = c_even && (fk == F_NONE || xline);
             end
-            slot = c_even && (fk == F_NONE || xline);
         end else if (c_even) begin
             if (special) begin
                 fk = F_EVAL;
@@ -248,8 +294,9 @@ module sms_vdp #(
         end
         if (fbv) begin
             if (cyc < 9'd256) begin
-                if (cyc == 9'd0 || ev_cnt >= 8'h40) eval_rst = 1'b1;
-                if (cyc[1:0] == 2'd0) fk = F_EVAL;
+                // Mode 4's (a legacy mode evaluates nothing here)
+                if (mode4 && (cyc == 9'd0 || ev_cnt >= 8'h40)) eval_rst = 1'b1;
+                if (mode4 && cyc[1:0] == 2'd0) fk = F_EVAL;
                 slot = cyc[1:0] == 2'd2;
             end else
                 slot = c_even;
@@ -264,28 +311,47 @@ module sms_vdp #(
     logic [7:0]  spr_x_raw [0:7];  // a sprite's X, between its fetches
     logic [13:2] spr_ta [0:7];  // a sprite's tile row, between its fetches
     logic [7:1]  ev_i;      // the word of the sprite an evaluation starts at
+    logic        fb;        // the byte a legacy mode's fetch takes: odd
     always_comb begin
         logic [4:0] tcol, trow;
+        logic [13:0] lp, lc, ls;
+        logic [4:0] li;
         tcol = hlock && line < 9'd16 ? cyc[7:3] : cyc[7:3] - hs_latch[7:3];
         trow = cyc >= 9'd192 && vlock ? line[7:3] : bg_off_y[7:3];
         ev_i = eval_rst || ev_cnt == 8'hFF ? 7'd0 : ev_cnt[7:1];
+        // A legacy mode's byte addresses: the tile's pattern and colour (no scrolling), the sprites'
+        li = eval_rst || ev_cnt == 8'hFF ? 5'd0 : ev_cnt[4:0];
+        lp = mc ? {pta, bg_idx[7:0], line[4:3], line[2]}
+           : g2 ? {pta[2], bg_idx[9:8] & pta[1:0], bg_idx[7:0], line[2:0]}
+           :      {pta, bg_idx[7:0], line[2:0]};
+        lc = g2 ? {cta[7], bg_idx[9:3] & cta[6:0], bg_idx[2:0], line[2:0]} : {cta, 1'b0, bg_idx[7:3]};
+        ls = fk == F_LSP1 ? lta[fn[2:1]] + 14'd16 : lta[fn[2:1]];
+        fb = 1'b0;
         case (fk)
-            F_NT:     va_addr = nt_base + {3'd0, trow, tcol};
-            F_TILE01: va_addr = {bg_ta, 1'b0};
-            F_TILE23: va_addr = {bg_ta, 1'b1};
-            F_EVAL:   va_addr = {sat, ev_i};
+            F_NT:     if (leg) begin va_addr = {nt, nt0, line[7:3], cyc[7:4]}; fb = cyc[3]; end
+                      else va_addr = nt_base + {3'd0, trow, tcol};
+            F_TILE01: if (leg) begin va_addr = lp[13:1]; fb = lp[0]; end else va_addr = {bg_ta, 1'b0};
+            F_TILE23: if (leg) begin va_addr = lc[13:1]; fb = lc[0]; end else va_addr = {bg_ta, 1'b1};
+            F_EVAL:   va_addr = leg ? {sat, sat0, li, 1'b0} : {sat, ev_i};
             F_SPRX:   va_addr = {sat, 1'b1, xline ? cs_idx[fn] : ev_idx[fn]};
             F_SPR01:  va_addr = {spr_ta[fn], 1'b0};
             F_SPR23:  va_addr = {spr_ta[fn], 1'b1};
+            F_LSY:    va_addr = {sat, sat0, ev_idx[{1'b0, fn[2:1]}][4:0], 1'b0};
+            F_LSX:    begin va_addr = {sat, sat0, ev_idx[{1'b0, fn[2:1]}][4:0], 1'b0}; fb = 1'b1; end
+            F_LST:    va_addr = {sat, sat0, ev_idx[{1'b0, fn[2:1]}][4:0], 1'b1};
+            F_LSA:    begin va_addr = {sat, sat0, ev_idx[{1'b0, fn[2:1]}][4:0], 1'b1}; fb = 1'b1; end
+            F_LSP0, F_LSP1: begin va_addr = ls[13:1]; fb = ls[0]; end
             default:  va_addr = 13'd0;
         endcase
     end
+    wire [7:0] tb = tk_b ? va_q[15:8] : va_q[7:0];  // a legacy mode's fetched byte
 
 
     // Two evaluations on one word (the sprites at ev_i and the next).
     logic [7:0] e_cnt;
     logic [3:0] e_n;
     logic       e_ovf;
+    logic [4:0] e_ovf_i;    // a legacy mode's: the sprite that overflowed
     logic [5:0] e_idx [0:7];
     logic [3:0] e_row [0:7];
     always_comb begin
@@ -293,24 +359,26 @@ module sms_vdp #(
         logic [8:0] sy, h;
         logic [7:0] yb;
         sy = 9'd0; yb = 8'd0;
-        e_cnt = ev_cnt; e_n = ev_n; e_ovf = 1'b0;
+        e_cnt = ev_cnt; e_n = ev_n; e_ovf = 1'b0; e_ovf_i = 5'd0;
         for (int k = 0; k < 8; k++) begin e_idx[k] = ev_idx[k]; e_row[k] = ev_row[k]; end
         ln = tk_vcnt + 9'd17;
         if (ln >= 9'd262) ln = ln - 9'd262;
         h  = (tk_tall ? 9'd16 : 9'd8) << tk_zoom;
-        for (int e = 0; e < 2; e++) begin
+        // Mode 4 evaluates two sprites a slot, 8 a line; a legacy mode one, 4 a line.
+        for (int e = 0; e < 2; e++) if (e == 0 || !tk_leg) begin
             logic [5:0] i;
             i  = e_cnt == 8'hFF ? 6'd0 : e_cnt[5:0];
-            yb = i[0] ? va_q[15:8] : va_q[7:0];
+            yb = i[0] && !tk_leg ? va_q[15:8] : va_q[7:0];
             sy = {1'b0, yb + 8'd17};
             if (tk_192 && sy[7:0] == 8'hE1)
                 e_cnt = 8'hFF;
             else if (e_cnt != 8'hFF) begin
                 e_cnt = e_cnt + 8'd1;
                 if (ln >= sy && ln < sy + h) begin
-                    if (e_n >= 4'd8)
+                    if (e_n >= (tk_leg ? 4'd4 : 4'd8)) begin
                         e_ovf = 1'b1;
-                    else begin
+                        e_ovf_i = i[4:0];
+                    end else begin
                         e_idx[e_n[2:0]] = i;
                         e_row[e_n[2:0]] = 4'((ln - sy) >> tk_zoom);
                         e_n = e_n + 4'd1;
@@ -342,11 +410,12 @@ module sms_vdp #(
             xs = {spr_x[i][9], spr_x[i]};
             xe = xs + (zoom ? 11'sd16 : 11'sd8);
             c  = {spr_d[i][3][7], spr_d[i][2][7], spr_d[i][1][7], spr_d[i][0][7]};
-            if (4'(i) < spr_n && xx >= xs && xx < xe) begin
+            if ((mode4 ? 4'(i) < spr_n : 4'(i >> 1) < spr_n && (i % 2 == 0 || spr_lg)) && xx >= xs && xx < xe) begin
                 sh_mask[i] = !zoom || (spr_x[i][0] ^ px[0]);  // zoomed: every other pixel
                 if (c != 4'd0) begin
                     if (found) p_coll = 1'b1;
-                    else begin found = 1'b1; s = c; end
+                    // a legacy mode's sprite of colour 0 draws nothing (and doesn't collide with a later one)
+                    else if (mode4 || sg_col[i] != 4'd0) begin found = 1'b1; s = mode4 ? c : sg_col[i]; end
                 end
             end
         end
@@ -364,16 +433,16 @@ module sms_vdp #(
         if (!disp || cyc < min_draw)
             pcolor = cram[{1'b1, bgc}];
         else if (!found || (pri && bgcol != 4'd0))
-            pcolor = cram[{pal, bgcol}];
+            pcolor = mode4 ? cram[{pal, bgcol}] : sg_color(bgcol == 4'd0 ? bgc : bgcol);
         else
-            pcolor = cram[{1'b1, s}];
+            pcolor = mode4 ? cram[{1'b1, s}] : sg_color(s);
     end
 
     // The V counter as the CPU reads it, and the status.
     logic [8:0] vlim;
     assign vlim = m2 && m3 ? 9'h1FF : m2 && m1 ? 9'd234 : 9'd218;
     wire [7:0] vc_read = vcnt <= vlim ? vcnt[7:0] : vcnt[7:0] - 8'd6;  // VCounter - 262
-    wire [7:0] status  = {vbl_pend, ovf, coll, 5'h1F};
+    wire [7:0] status  = {vbl_pend, ovf, coll, mode4 ? 5'h1F : ovf_idx};
     always_comb
         if (port_cnt) port_rdata = port_a0 ? hlatch : vc_read;
         else          port_rdata = port_a0 ? status : buf_now;
@@ -412,6 +481,8 @@ module sms_vdp #(
             {m2, mode4, spr_left, line_ie, mask_col, hlock, vlock} <= gg ? 7'b1100000 : 7'b1101100;
             {zoom, tall, m3, m1, vbl_ie, disp} <= gg ? 6'b000000 : 6'b000011;
             nt <= 3'h7; sat <= 6'h3F; spg <= 1'b0; bgc <= 4'd0;
+            nt0 <= 1'b1; cta <= 8'hFF; pta <= 3'h7; sat0 <= 1'b1; spg_lo <= 2'b11;  // registers 2-5 $FF, 6 $FB
+            ovf_idx <= 5'd0; spr_lg <= 1'b0; bg_idx <= 10'd0; leg_pat <= 8'd0;
             hscroll <= 8'd0; vscroll <= 8'd0; lcount <= 8'hFF;
             hs_latch <= 8'd0; vs_latch <= 8'd0; lc_latch <= gg ? 8'h00 : 8'hFC;
             vbl_pend <= !gg; line_pend <= 1'b0; ovf <= !gg; coll <= 1'b0; ovf_pend <= 1'b0;
@@ -425,8 +496,9 @@ module sms_vdp #(
                 ev_idx[k] <= 6'd0; ev_row[k] <= 4'd0; spr_x[k] <= 10'sd0; spr_ta[k] <= 12'd0;
                 cs_idx[k] <= 6'd0; cs_row[k] <= 4'd0;
                 for (int p = 0; p < 4; p++) spr_d[k][p] <= 8'd0;
+                sg_col[k] <= 4'd0;
             end
-            take <= 1'b0; tk <= F_NONE;
+            take <= 1'b0; tk <= F_NONE; tk_b <= 1'b0; tk_leg <= 1'b0; tk_mc <= 1'b0;
             clearing <= 1'b1; clr_addr <= '0;
         end else begin
             if (clearing) begin
@@ -440,7 +512,11 @@ module sms_vdp #(
             take <= 1'b0;
             if (take) begin
                 case (tk)
-                    F_NT: begin
+                    F_NT: if (tk_leg) begin
+                        bg_idx     <= {line[7:6], tb};
+                        bg_pal[tg] <= 1'b0;
+                        bg_pri[tg] <= 1'b0;
+                    end else begin
                         logic [2:0] r;
                         r = va_q[10] ? 3'd7 - tk_vrow : tk_vrow;
                         bg_ta    <= {va_q[8:0], r};
@@ -448,17 +524,27 @@ module sms_vdp #(
                         bg_pal[tg] <= va_q[11];
                         bg_pri[tg] <= va_q[12];
                     end
-                    F_TILE01: begin
+                    F_TILE01: if (tk_leg) begin
+                        leg_pat <= tb;
+                        // Multicolor: the byte's high nibble the left 4 pixels' colour, its low the right's
+                        if (tk_mc)
+                            for (int p = 0; p < 4; p++) bg_p[tg][p] <= {{4{tb[4 + p]}}, {4{tb[p]}}};
+                    end else begin
                         bg_p[tg][0] <= bg_hflip ? rev(va_q[7:0]) : va_q[7:0];
                         bg_p[tg][1] <= bg_hflip ? rev(va_q[15:8]) : va_q[15:8];
                     end
-                    F_TILE23: begin
+                    F_TILE23: if (tk_leg) begin
+                        // The pattern's 1s in the colour byte's high nibble, its 0s in its low, as 4 planes
+                        for (int p = 0; p < 4; p++)
+                            bg_p[tg][p] <= (leg_pat & {8{tb[4 + p]}}) | (~leg_pat & {8{tb[p]}});
+                    end else begin
                         bg_p[tg][2] <= bg_hflip ? rev(va_q[7:0]) : va_q[7:0];
                         bg_p[tg][3] <= bg_hflip ? rev(va_q[15:8]) : va_q[15:8];
                     end
                     F_EVAL: begin
                         ev_cnt <= e_cnt; ev_n <= e_n;
                         if (e_ovf) ovf_pend <= 1'b1;
+                        if (e_ovf && tk_leg && !ovf_pend) ovf_idx <= e_ovf_i;
                         for (int k = 0; k < 8; k++) begin ev_idx[k] <= e_idx[k]; ev_row[k] <= e_row[k]; end
                     end
                     F_SPRX: begin
@@ -487,6 +573,39 @@ module sms_vdp #(
                             fetched <= 1'b1;
                         end
                     end
+                    // A legacy mode's sprite j (shifters 2j and 2j + 1)
+                    F_LSY: begin
+                        logic [8:0] ln;
+                        logic [7:0] d;
+                        ln = tk_vcnt + 9'd17;
+                        if (ln >= 9'd262) ln = ln - 9'd262;
+                        // the row from Y read again: only its low bits, as Y may have changed since
+                        d = (ln[7:0] - (tb + 8'd17)) & ((tk_tall ? 8'h0F : 8'h07) << tk_zoom);
+                        lrow[tn[2:1]] <= 4'(d >> tk_zoom);
+                    end
+                    F_LSX: lsx[tn[2:1]] <= tb;
+                    F_LST: lta[tn[2:1]] <= {spg, spg_lo, 11'({tb[7:2], tk_tall ? 2'b00 : tb[1:0], 3'd0})}
+                                           | {10'd0, lrow[tn[2:1]]};
+                    F_LSA: lattr[tn[2:1]] <= tb;
+                    F_LSP0, F_LSP1: begin
+                        logic signed [9:0] xs;
+                        logic [7:0] d;
+                        logic [2:0] k;
+                        k  = {tn[2:1], tk == F_LSP1};
+                        xs = $signed({2'b00, lsx[tn[2:1]]})
+                           + (tk == F_LSP1 ? (tk_zoom ? 10'sd16 : 10'sd8) : 10'sd0)
+                           - (lattr[tn[2:1]][7] ? 10'sd32 : 10'sd0);  // the early clock bit
+                        d  = tb;
+                        if (xs < 0) d = xs < -10'sd7 ? 8'd0 : d << 3'(-xs);
+                        spr_x[k] <= xs;
+                        spr_d[k][0] <= d; spr_d[k][1] <= 8'd0; spr_d[k][2] <= 8'd0; spr_d[k][3] <= 8'd0;
+                        sg_col[k] <= lattr[tn[2:1]][3:0];
+                        if (tk_last && (tk == F_LSP1 || !tk_tall)) begin
+                            spr_n   <= ev_n > 4'd4 ? 4'd4 : ev_n;
+                            spr_lg  <= tk_tall;
+                            fetched <= 1'b1;
+                        end
+                    end
                     default: ;
                 endcase
             end
@@ -494,8 +613,9 @@ module sms_vdp #(
             // ---- A dot ----
             if (ce_dot) begin
                 tk <= fk; tn <= fn; tg <= cyc[4:3]; take <= fk != F_NONE;
+                tk_b <= fb; tk_leg <= leg; tk_mc <= mc;
                 tk_tall <= tall; tk_zoom <= zoom; tk_left <= spr_left; tk_192 <= !tall_mode;
-                tk_spg <= spg; tk_vcnt <= vcnt; tk_last <= so == 9'd56; tk_x <= xline;
+                tk_spg <= spg; tk_vcnt <= vcnt; tk_last <= so == 9'd56 || (leg && !tall && so == 9'd54); tk_x <= xline;
                 tk_vrow <= (cyc >= 9'd192 && vlock ? line[2:0] : bg_off_y[2:0]);
                 // A blanking line's pass has ended: keep its list.
                 if (fbv && disp && cyc != 9'd0 && cyc <= 9'd256 && ev_cnt >= 8'h40) begin
@@ -573,8 +693,8 @@ module sms_vdp #(
                         vs_latch <= vscroll;
                     end
                     line <= l;
-                    border <= hlock && l < 9'd16 ? 4'd0 : {1'b0, hs_latch[2:0]};
-                    min_draw <= !disp ? 9'd342 : mask_col ? 9'd16 : 9'd8;
+                    border <= !mode4 || (hlock && l < 9'd16) ? 4'd0 : {1'b0, hs_latch[2:0]};
+                    min_draw <= !disp ? 9'd342 : mask_col && mode4 ? 9'd16 : 9'd8;
                     spr_ok  <= fetched;
                     fetched <= 1'b0;
                     oy = l + {1'b0, vsl};
@@ -590,7 +710,7 @@ module sms_vdp #(
             if (port_rd && !port_cnt) begin
                 toggle <= 1'b0;
                 if (port_a0) begin
-                    vbl_pend <= 1'b0; line_pend <= 1'b0; ovf <= 1'b0; coll <= 1'b0;
+                    vbl_pend <= 1'b0; line_pend <= 1'b0; ovf <= 1'b0; coll <= 1'b0; ovf_idx <= 5'd0;
                 end else begin
                     vb_hi  <= addr[0];
                     buf_ld <= 1'b1;
@@ -607,9 +727,11 @@ module sms_vdp #(
                             case (port_wdata[3:0])
                                 4'd0: {vlock, hlock, mask_col, line_ie, spr_left, mode4, m2} <= addr[7:1];
                                 4'd1: {disp, vbl_ie, m1, m3, tall, zoom} <= {addr[6:3], addr[1:0]};
-                                4'd2: nt <= addr[3:1];
-                                4'd5: sat <= addr[6:1];
-                                4'd6: spg <= addr[2];
+                                4'd2: {nt, nt0} <= addr[3:0];
+                                4'd3: cta <= addr[7:0];
+                                4'd4: pta <= addr[2:0];
+                                4'd5: {sat, sat0} <= addr[6:0];
+                                4'd6: {spg, spg_lo} <= addr[2:0];
                                 4'd7: bgc <= addr[3:0];
                                 4'd8: hscroll <= addr[7:0];
                                 4'd9: vscroll <= addr[7:0];
@@ -645,7 +767,17 @@ module sms_vdp #(
         for (int k = 0; k < 8; k++) rev[k] = v[7 - k];
     endfunction
 
+    // A legacy mode's colour c: the Master System's fixed table, as CRAM holds a colour (MesenCE's)
+    localparam logic [95:0] SG_PAL = {
+        6'h3F, 6'h15, 6'h33, 6'h04, 6'h0F, 6'h05, 6'h03, 6'h02,
+        6'h3C, 6'h01, 6'h30, 6'h10, 6'h0C, 6'h08, 6'h00, 6'h00};
+    function automatic logic [11:0] sg_color(input logic [3:0] c);
+        logic [5:0] v;
+        v = SG_PAL[c*6 +: 6];
+        // the Game Gear's 12 bits: each 2-bit level as 4 (times 5)
+        sg_color = gg ? {v[5:4], v[5:4], v[3:2], v[3:2], v[1:0], v[1:0]} : {6'd0, v};
+    endfunction
+
     assign irq = (vbl_pend && vbl_ie) || (line_pend && line_ie);
 
-    wire unused = &{1'b0, mode4};
 endmodule
