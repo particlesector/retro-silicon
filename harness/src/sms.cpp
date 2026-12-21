@@ -53,6 +53,15 @@ void Console::put32(uint32_t reg, uint32_t v, int bytes) {
     for (int i = 0; i < bytes; i++) b.push_back(static_cast<uint8_t>(v >> (8 * i)));
     c_.poke(kRegs + reg, b);
 }
+uint32_t stable32(const std::function<uint32_t()>& read) {
+    uint32_t a = read();
+    for (;;) {
+        const uint32_t b = read();
+        if (b == a) return b;
+        a = b;
+    }
+}
+
 uint32_t Console::get32(uint32_t reg) {
     auto b = c_.peek(kRegs + reg, 4);
     return b[0] | b[1] << 8 | b[2] << 16 | static_cast<uint32_t>(b[3]) << 24;
@@ -104,8 +113,8 @@ void Console::set_keys(uint8_t keys, uint8_t keys2) { c_.poke(kRegs + kKeys, std
 void Console::stop_frame(uint32_t n) { put32(kStopFrame, n); }
 void Console::run() { put32(kCtrl, 1, 1); }
 uint8_t Console::status() { return c_.peek(kRegs + kStatus, 1)[0]; }
-uint32_t Console::frames() { return get32(kFrames); }
-uint32_t Console::cycles() { return get32(kCycles); }
+uint32_t Console::frames() { return stable32([&] { return get32(kFrames); }); }
+uint32_t Console::cycles() { return get32(kCycles); }  // changes every T-state: only for the stall check
 uint32_t Console::frame_crc() { return get32(kFrameCrc); }
 int Console::frame_lines() { return static_cast<int>(get32(kFrameLines) & 0x1FF); }
 uint32_t Console::sound_crc() { return get32(kSoundCrc); }
@@ -122,7 +131,7 @@ void Console::run_to_frame(uint32_t n) {
     }
 }
 uint16_t Console::pc() { return static_cast<uint16_t>(get32(kPc - 2) >> 16); }
-uint32_t Console::sdsc_count() { return get32(kSdscCount); }
+uint32_t Console::sdsc_count() { return stable32([&] { return get32(kSdscCount); }); }
 
 std::vector<uint8_t> Console::sdsc(uint32_t from) {
     const uint32_t n = sdsc_count();

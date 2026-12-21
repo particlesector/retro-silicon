@@ -219,6 +219,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- `harness`: `rig::sms::Console` reads the SDSC console's count and the frame count until two reads agree (`stable32`). The shell reads a register's 4 bytes on 4 bus cycles from the live counter, so a read across a carry tore ($3FF for $2FF stepping to $300), and ZEXDOC's or ZEXALL's text now and then took 256 stale bytes from the console's buffer and failed against cartridge RAM (byte 513 or 769, on the PYNQ-Z2 and the Tang Nano 20K).
 - `systems/master-system`: an interrupt the VDP drops during an instruction (a read of the status, or a write turning it off) is no longer taken at that instruction's end. /INT still reaches the CPU a T-state after it rises, but now falls at once, so EI then IN A,($BF) with the frame interrupt pending takes none, as in MesenCE, Gearsystem and MAME. Bomber Raid took 8 interrupts its handler never expected (frames 879-886) and fell two frames behind; its play check now matches MesenCE.
 - `tools/mesen/mesen.py`: `testrunner` passes its timeout to MesenCE (`--timeout`), whose test runner otherwise stopped any run after 100 seconds with -1.
 - `systems/game-boy`: HDMI no longer blinks black when a game turns the LCD off and on (most do between scenes): a display frame the running system isn't ready for shows the frame buffer; only a stopped system's are black, as the capture checks need.

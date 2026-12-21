@@ -27,6 +27,21 @@ std::vector<uint8_t> read_file(const std::string& path) {
 
 } // namespace
 
+TEST_CASE("sms: a live counter's torn read is read again") {
+    // The SDSC console's count stepping from $2FF to $300 during the first read: its low byte read
+    // before the carry and its high byte after give $3FF. ZEXALL's text then took 256 stale bytes
+    // from the console's buffer (on the PYNQ-Z2 and the 20K, at its byte 769).
+    std::vector<uint32_t> reads = {0x3FF, 0x300, 0x300};
+    size_t n = 0;
+    CHECK(rig::sms::stable32([&] { return reads[n++]; }) == 0x300);
+    CHECK(n == 3);
+    // A steady counter takes two reads.
+    n = 0;
+    reads = {0x42, 0x42};
+    CHECK(rig::sms::stable32([&] { return reads[n++]; }) == 0x42);
+    CHECK(n == 2);
+}
+
 TEST_CASE("sms_sys: ZEXDOC's first tests through the shell") {
     const bool axi = GENERATE(false, true);  // the bare system, then the PYNQ-Z2's build
     INFO((axi ? "sms_axi, the ROM behind AXI" : "sms_sys"));
