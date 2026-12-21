@@ -4,8 +4,9 @@
 // command (1 to port $FC): the state without a BIOS, work RAM and its mirror,
 // the ports that read the open bus, the memory control port ($3E), the Sega
 // mapper's slots, its RAM at $8000 and $C000, the joypad ports with TH and TR,
-// Pause as an NMI, and the VDP's 192, 224 and 240-line modes (which no test ROM
-// covers): the V counter's jump and the frame's lines.
+// Pause as an NMI, a status read dropping the frame interrupt straight after
+// EI, and the VDP's 192, 224 and 240-line modes (which no test ROM covers): the
+// V counter's jump and the frame's lines.
 #include <catch2/catch_test_macros.hpp>
 
 #include <verilated.h>
@@ -333,6 +334,37 @@ TEST_CASE("Master System: Pause is the NMI, once a press") {
     b.keys = 0;
     run_frames(2);
     CHECK(b.out == bytes({0x66, 0x66}));
+}
+
+TEST_CASE("Master System: reading the status after EI drops the frame interrupt in time") {
+    // With interrupts off past the frame interrupt (line 192), EI then a read of the VDP's status
+    // ($BF): the read clears the interrupt before the CPU samples /INT at the read's last T-state,
+    // so no interrupt is taken (Bomber Raid's EI / IN A,($BF) at $848F). With a NOP in the read's
+    // place, the interrupt is taken after it.
+    for (bool read : {true, false}) {
+        INFO((read ? "EI; IN A,($BF)" : "EI; NOP"));
+        Asm p;
+        p.db({0xF3, 0x31, 0xF0, 0xDF, 0xED, 0x56, 0xC3, 0x80, 0x00});  // DI; LD SP,$DFF0; IM 1; JP $0080
+        while (p.here() < 0x38) p.db({0x00});
+        p.ld_a(0x38).report().stop();                                 // the interrupt's handler
+        while (p.here() < 0x80) p.db({0x00});
+        p.vdp_reg(1, 0x20);                                           // the frame interrupt on, display off
+        const int w = p.here();
+        p.in_a(0x7E).db({0xFE, 0xC8, 0x20, (w - (p.here() + 4)) & 0xFF});  // to line 200: pending
+        p.db({0xFB});                                                 // EI
+        if (read) p.in_a(0xBF).report();
+        else p.db({0x00});
+        p.ld_a(0x11).report().stop();
+        Bench b(p.b);
+        b.run(200000);
+        REQUIRE(b.stopped);
+        if (read) {  // the status with the frame flag (bit 7), then no interrupt
+            REQUIRE(b.out.size() == 2);
+            CHECK((b.out[0] & 0x80) != 0);
+            CHECK(b.out[1] == 0x11);
+        }
+        else CHECK(b.out == bytes({0x38}));
+    }
 }
 
 TEST_CASE("Master System: the VDP's 224 and 240-line modes") {

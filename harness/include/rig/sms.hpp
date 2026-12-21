@@ -4,6 +4,7 @@
 // cartridge, and the test ROMs' check against MesenCE (harness/golden/sms_frames_crc32.txt).
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -76,6 +77,11 @@ struct Video {
 };
 
 // sms_sys through its test shell. Every call is an absolute register write or read.
+// A 32-bit counter the system keeps changing, read with `read` until two reads in a row agree. The
+// shell reads a register's 4 bytes on 4 bus cycles, straight from the live counter, so a read that
+// spans a carry tears (the SDSC console's count read as $3FF while it steps from $2FF to $300).
+uint32_t stable32(const std::function<uint32_t()>& read);
+
 class Console {
 public:
     explicit Console(shell::Client& c) : c_(c) {}
