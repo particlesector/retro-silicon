@@ -367,6 +367,37 @@ TEST_CASE("Master System: reading the status after EI drops the frame interrupt 
     }
 }
 
+TEST_CASE("Master System: turning an interrupt on while its flag is set raises /INT in time") {
+    // With interrupts on at the CPU and the VDP's frame (or line) flag already set, the write that
+    // turns that interrupt on (register 1 bit 5, register 0 bit 4) raises /INT before the CPU
+    // samples it at the OUT's last T-state, so the interrupt is taken straight after the OUT, as in
+    // MesenCE, Gearsystem and MAME (Rambo: First Blood Part II's OUT ($BF),A at $03F5).
+    for (bool frame : {true, false}) {
+        INFO((frame ? "register 1, the frame interrupt" : "register 0, the line interrupt"));
+        Asm p;
+        p.db({0xF3, 0x31, 0xF0, 0xDF, 0xED, 0x56, 0xC3, 0x80, 0x00});  // DI; LD SP,$DFF0; IM 1; JP $0080
+        while (p.here() < 0x38) p.db({0x00});
+        p.ld_a(0x38).report().stop();                                 // the interrupt's handler
+        while (p.here() < 0x80) p.db({0x00});
+        p.vdp_reg(10, 0x00);                                          // a line interrupt every line
+        p.vdp_reg(0, 0x00).vdp_reg(1, 0x00);                          // both off, display off
+        // To line 200 (the frame flag set), then for the line flag line 16 of the next frame (the
+        // line counter, $FC from a reset, takes register 10 only from line 192 on).
+        for (int line : frame ? std::vector<int>{0xC8} : std::vector<int>{0xC8, 0x10}) {
+            const int w = p.here();
+            p.in_a(0x7E).db({0xFE, uint8_t(line), 0x20, (w - (p.here() + 4)) & 0xFF});
+        }
+        p.db({0xFB});                                                 // EI
+        if (frame) p.vdp_reg(1, 0x20);
+        else p.vdp_reg(0, 0x10);
+        p.report().stop();                                            // A, the register's number
+        Bench b(p.b);
+        b.run(400000);
+        REQUIRE(b.stopped);
+        CHECK(b.out == bytes({0x38}));                                // taken before the report
+    }
+}
+
 TEST_CASE("Master System: the VDP's 224 and 240-line modes") {
     Asm p;
     p.vdp_reg(0, 0x36);               // M2 and mode 4, as a BIOS leaves them

@@ -125,7 +125,7 @@ module sms #(
     logic [15:0] a;
     logic [7:0]  dout, din;
     logic        m1, mreq, iorq, rd, wr, rfsh;
-    logic        nmi, irq, irq_q, vdp_irq;
+    logic        nmi, irq, irq_q, vdp_irq, vdp_wr_q;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0] st_rdata;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -238,16 +238,25 @@ module sms #(
 
     // The CPU samples /INT in an instruction's last T-state, a T-state after
     // the point where it reads and writes ports (the end of T3). MesenCE
-    // takes both at a cycle's end, so the VDP's interrupt reaches the CPU a
-    // T-state late, keeping it as far from the port accesses as there. Its
-    // end isn't delayed: a status read (or a write turning the interrupt off)
-    // in an instruction's T3 drops /INT before that instruction's last
-    // T-state, so EI / IN A,($BF) takes no interrupt (as in MesenCE,
-    // Gearsystem and MAME; Bomber Raid relies on it).
+    // takes both at a cycle's end, so the VDP's own interrupts (its frame and
+    // line events) reach the CPU a T-state late, keeping them as far from the
+    // port accesses as there. A write's effect isn't delayed, either way:
+    // a status read (or a write turning the interrupt off) in an
+    // instruction's T3 drops /INT before that instruction's last T-state, so
+    // EI / IN A,($BF) takes no interrupt (Bomber Raid relies on it); and a
+    // write turning an interrupt on while its flag is set raises /INT in
+    // time for the OUT's last T-state, so it's taken straight after the OUT
+    // (Rambo: First Blood Part II relies on it). Both as in MesenCE,
+    // Gearsystem and MAME.
     always_ff @(posedge clk)
-        if (rst) irq_q <= 1'b0;
-        else if (ce) irq_q <= vdp_irq;
-    assign irq = irq_q && vdp_irq;
+        if (rst) begin
+            irq_q <= 1'b0;
+            vdp_wr_q <= 1'b0;
+        end else if (ce) begin
+            irq_q <= vdp_irq;
+            vdp_wr_q <= io_wr && pg == 2'b10;
+        end
+    assign irq = vdp_irq && (irq_q || vdp_wr_q);
 
     // ---- The data bus ----
     always_comb begin
