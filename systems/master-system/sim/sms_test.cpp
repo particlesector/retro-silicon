@@ -398,6 +398,40 @@ TEST_CASE("Master System: turning an interrupt on while its flag is set raises /
     }
 }
 
+TEST_CASE("Master System: a VDP write that turns no interrupt on doesn't hurry the frame interrupt") {
+    // Only a write turning an interrupt on raises /INT at once; the frame flag's own rise reaches
+    // the CPU a T-state late whatever the OUT before wrote. A chain of OUTs runs across the flag's
+    // rise from each of the 11 T-states an OUT takes, and the interrupt must land at the same
+    // instruction for writes to the VDP's data port, or its control port with an address, as for
+    // the PSG's (Ys: The Vanished Omens' OUT ($BE),A at $0D6D, frame 594 of its title check).
+    auto landing = [](uint8_t port, int k) {
+        Asm p;
+        p.db({0xF3, 0x31, 0xF0, 0xDF, 0xED, 0x56, 0xC3, 0x80, 0x00});  // DI; LD SP,$DFF0; IM 1; JP $0080
+        while (p.here() < 0x38) p.db({0x00});
+        p.db({0xE1, 0x7D}).report().db({0x7C}).report().stop();       // POP HL: where it was taken
+        while (p.here() < 0x80) p.db({0x00});
+        p.vdp_reg(0, 0x00).vdp_reg(1, 0x20);                          // the frame interrupt on
+        const int w = p.here();                                       // to line 192
+        p.in_a(0x7E).db({0xFE, 0xC0, 0x20, (w - (p.here() + 4)) & 0xFF});
+        p.in_a(0xBF);                                                 // no flag left from a reset
+        p.db({0xAF, 0xFB});                                           // XOR A; EI
+        for (int i = 0; i < k; i++) p.db({0x00});
+        for (int i = 0; i < 40; i++) p.out_a(port);                   // OUT (port),A
+        p.stop();
+        Bench b(p.b);
+        b.run(400000);
+        REQUIRE(b.stopped);
+        REQUIRE(b.out.size() == 2);
+        return b.out[0] | b.out[1] << 8;
+    };
+    for (int k = 0; k < 11; k++) {
+        INFO("NOPs before the chain: " << k);
+        const int psg = landing(0x7F, k);
+        CHECK(landing(0xBE, k) == psg);
+        CHECK(landing(0xBF, k) == psg);
+    }
+}
+
 TEST_CASE("Master System: the VDP's 224 and 240-line modes") {
     Asm p;
     p.vdp_reg(0, 0x36);               // M2 and mode 4, as a BIOS leaves them

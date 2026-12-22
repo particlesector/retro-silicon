@@ -63,6 +63,7 @@ module sms_vdp #(
     input  logic        th_rise,    // TH-A or TH-B went from 0 to 1: latch the H counter
 
     output logic        irq,        // /INT (high = asserted)
+    output logic        irq_on,     // a register write turning an interrupt on (0 to 1): /INT may rise for it
     output logic        pause_tick, // the dot where MesenCE samples Pause (VCounter becomes 261)
     output logic        frame_end,  // the line after the picture's last starts (MesenCE's frame end)
 
@@ -779,5 +780,10 @@ module sms_vdp #(
     endfunction
 
     assign irq = (vbl_pend && vbl_ie) || (line_pend && line_ie);
+    // The write's own rise, not the flags': register 0 setting bit 4 (the line interrupt) or
+    // register 1 setting bit 5 (the frame interrupt) where it was clear.
+    assign irq_on = port_wr && port_a0 && toggle && port_wdata[7:6] == 2'd2 &&
+                    ((port_wdata[3:0] == 4'd0 && addr[4] && !line_ie) ||
+                     (port_wdata[3:0] == 4'd1 && addr[5] && !vbl_ie));
 
 endmodule
