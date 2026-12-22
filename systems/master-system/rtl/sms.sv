@@ -125,7 +125,7 @@ module sms #(
     logic [15:0] a;
     logic [7:0]  dout, din;
     logic        m1, mreq, iorq, rd, wr, rfsh;
-    logic        nmi, irq, irq_q, vdp_irq, vdp_wr_q;
+    logic        nmi, irq, irq_q, vdp_irq, vdp_irq_on, irq_on_q;
     /* verilator lint_off UNUSEDSIGNAL */
     logic [31:0] st_rdata;
     /* verilator lint_on UNUSEDSIGNAL */
@@ -232,7 +232,7 @@ module sms #(
         .port_cnt(pg == 2'b01), .port_a0(a[0]),
         .port_rd(ce && vdp_port && rd), .port_wr(ce && io_wr && pg == 2'b10),
         .port_wdata(dout), .port_rdata(vdp_rdata), .th_rise,
-        .irq(vdp_irq), .pause_tick, .frame_end,
+        .irq(vdp_irq), .irq_on(vdp_irq_on), .pause_tick, .frame_end,
         .pix_we, .pix_x, .pix_y, .pix_color, .lines,
         .vid_we, .vid_x, .vid_y, .vid_color, .vid_end);
 
@@ -247,16 +247,18 @@ module sms #(
     // write turning an interrupt on while its flag is set raises /INT in
     // time for the OUT's last T-state, so it's taken straight after the OUT
     // (Rambo: First Blood Part II relies on it). Both as in MesenCE,
-    // Gearsystem and MAME.
+    // Gearsystem and MAME. Only a write that turns an interrupt on hurries
+    // it: other VDP writes leave the flags' rise a T-state late (Ys: The
+    // Vanished Omens' VRAM writes).
     always_ff @(posedge clk)
         if (rst) begin
             irq_q <= 1'b0;
-            vdp_wr_q <= 1'b0;
+            irq_on_q <= 1'b0;
         end else if (ce) begin
             irq_q <= vdp_irq;
-            vdp_wr_q <= io_wr && pg == 2'b10;
+            irq_on_q <= vdp_irq_on;
         end
-    assign irq = vdp_irq && (irq_q || vdp_wr_q);
+    assign irq = vdp_irq && (irq_q || irq_on_q);
 
     // ---- The data bus ----
     always_comb begin
