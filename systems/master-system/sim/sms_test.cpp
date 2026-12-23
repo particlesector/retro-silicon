@@ -64,8 +64,9 @@ public:
     std::vector<Window> windows;
     long vid_mismatch = 0;
 
-    explicit Bench(std::vector<uint8_t> image, int mapper = 0) : ctx(std::make_unique<VerilatedContext>()),
-                                                 m(std::make_unique<Vsms_cart_top>(ctx.get())) {
+    explicit Bench(std::vector<uint8_t> image, int mapper = 0, bool gg = false)
+        : ctx(std::make_unique<VerilatedContext>()), m(std::make_unique<Vsms_cart_top>(ctx.get())) {
+        m->gg = gg;
         int log2 = 13;
         while ((size_t{1} << log2) < image.size()) log2++;
         rom.assign(size_t{1} << log2, 0xFF);
@@ -308,8 +309,23 @@ TEST_CASE("Master System: the joypad ports, TH and TR") {
     b.run();
     REQUIRE(b.stopped);
     // $DC: controller 2's down (bit 7) and up, TR-A (2), 1, right, left, down, up.
-    // $DD: TH-B, TH-A, 1, 1 (no reset button), TR-B (controller 2's 2), its 1, right, left.
+    // $DD: TH-B, TH-A, 1, 1 (Reset not pressed), TR-B (controller 2's 2), its 1, right, left.
     CHECK(b.out == bytes({0x4E, 0xF5, 0x4E, 0x35, 0xF5, 0x4E, 0x35, 0x6E, 0xFD}));
+}
+
+TEST_CASE("Master System: the Reset button reads on port $DD's bit 4, the Game Gear has none") {
+    // The Master System's Reset button isn't a reset: games read it (0 pressed) and restart
+    // themselves. The Game Gear has no Reset button: its bit 4 stays 1.
+    for (bool gg : {false, true}) {
+        INFO((gg ? "Game Gear" : "Master System"));
+        Asm p;
+        p.port(0xDD).stop();
+        Bench b(p.b, 0, gg);
+        b.keys = 0x80;
+        b.run();
+        REQUIRE(b.stopped);
+        CHECK(b.out == bytes({static_cast<uint8_t>(gg ? 0xFF : 0xEF)}));
+    }
 }
 
 TEST_CASE("Master System: Pause is the NMI, once a press") {

@@ -80,6 +80,38 @@ TEST_CASE("sms_sys: VDPTest's first page through the shell") {
     CHECK(r.crc32 == g->crc);
 }
 
+TEST_CASE("sms_sys: the cartridge RAM's writes are counted, and it reads back while stopped at a frame") {
+    // rig-run play keeps a battery game's saves as it plays: it sees the game write its RAM
+    // (cart_writes), stops it at a frame's end, reads the RAM and lets it run on. ZEXDOC writes its
+    // text to the cartridge's RAM as it goes.
+    const char* env = std::getenv("RS_TESTROMS");
+    const std::string roms = env ? env : RS_TESTROMS;
+    const auto golden = rig::sms::load_golden(RS_SMS_GOLDEN);
+    auto g = std::find_if(golden.begin(), golden.end(), [](auto& x) { return x.id == "zexdoc"; });
+    REQUIRE(g != golden.end());
+    const auto rom = read_file(roms + "/" + g->path);
+    if (rom.empty()) SKIP("no " << roms << "/" << g->path);
+    auto link = rig::make_sms_sim();
+    rig::shell::Client client(*link);
+    rig::sms::Console sms(client);
+    sms.hold_reset();
+    REQUIRE_FALSE(sms.load(rom));
+    CHECK(sms.cart_writes() == 0);
+    sms.stop_frame(60);
+    sms.run();
+    sms.wait_stopped();
+    const uint32_t w = sms.cart_writes();
+    CHECK(w > 0);
+    const auto ram = sms.cart_ram();
+    CHECK(std::count(ram.begin(), ram.end(), 0) < static_cast<long>(ram.size()));
+    CHECK(sms.cart_writes() == w);  // stopped, nothing counts
+    // It runs on from there.
+    sms.stop_frame(90);
+    sms.wait_stopped();
+    CHECK(sms.frames() == 90);
+    CHECK(sms.cart_writes() >= w);
+}
+
 TEST_CASE("sms_sys: a cartridge too big for its room") {
     auto link = rig::make_sms_sim();
     rig::shell::Client client(*link);

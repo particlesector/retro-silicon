@@ -17,8 +17,9 @@ module sms_cart_top (
     input  logic [14:0]  sh_addr,
     input  logic [7:0]   sh_wdata,
     output logic [7:0]   sh_q,
+    output logic         cram_wr,     // the system writes the cartridge's RAM
 
-    input  logic [6:0]   keys,
+    input  logic [7:0]   keys,
     input  logic [5:0]   keys2,
     output logic [7:0]   sdsc_data,
     output logic         sdsc_valid,
@@ -62,7 +63,7 @@ module sms_cart_top (
         .clk, .rst, .tick(ce),
         .addr(cart_addr), .wr(cart_wr), .hi_wr(cart_hi_wr), .wdata(cart_wdata), .rdata(cart_rdata), .hi(cart_hi),
         .rom_log2, .mapper, .rom_addr, .rom_q,
-        .sh_we, .sh_addr, .sh_wdata, .sh_sel, .sh_q);
+        .sh_we, .sh_addr, .sh_wdata, .sh_sel, .sh_q, .ram_wr(cram_wr));
 
     wire unused = &{1'b0, cart_en, cart_rd, cpu_next};
 endmodule

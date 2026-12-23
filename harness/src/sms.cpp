@@ -169,6 +169,7 @@ Video Console::video() {
 }
 
 uint32_t Console::waits() { return get32(kWaits); }
+uint32_t Console::cart_writes() { return get32(kCartWrites); }
 
 void Console::wait_stopped() {
     // Keeping pace, the system waits up to a display frame for its request, without counting.
