@@ -79,7 +79,7 @@ module sms #(
     output logic        cart_rd,     // the CPU's read strobe is on the cartridge's slot below $C000
     output logic        cpu_next,    // the next master tick makes a CPU T-state (from registers)
 
-    input  logic [6:0]  keys,        // controller 1, 1 pressed: Pause, 2, 1, right, left, down, up (bit 6 to 0)
+    input  logic [7:0]  keys,        // 1 pressed: Reset, Pause, then controller 1: 2, 1, right, left, down, up (bit 7 to 0)
     input  logic [5:0]  keys2,       // controller 2: 2, 1, right, left, down, up
 
     output logic [7:0]  sdsc_data,   // a byte written to port $FD
@@ -217,7 +217,10 @@ module sms #(
     wire        tr_b = io_ctl[2] ? p2[5] : io_ctl[6];
     wire        th_b = io_ctl[3] ? 1'b1  : io_ctl[7];
     wire  [7:0] port_dc = {p2[1:0], tr_a, p1[4:0]};
-    wire  [7:0] port_dd = {th_b, th_a, 2'b11, tr_b, p2[4:2]};
+    // Bit 4 is the console's Reset button (0 pressed: a button games read, not a reset); the Game
+    // Gear has none.
+    wire        reset_n = !(keys[7] && !gg);
+    wire  [7:0] port_dd = {th_b, th_a, 1'b1, reset_n, tr_b, p2[4:2]};
     // TH as a port $3F write leaves it: a rise latches the VDP's H counter.
     wire        th_a_new = dout[1] ? 1'b1 : dout[5];
     wire        th_b_new = dout[3] ? 1'b1 : dout[7];

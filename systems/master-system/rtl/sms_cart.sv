@@ -62,7 +62,8 @@ module sms_cart (
     input  logic [14:0] sh_addr,
     input  logic [7:0]  sh_wdata,
     input  logic        sh_sel,      // the shell has the RAM's port (the system held in reset)
-    output logic [7:0]  sh_q
+    output logic [7:0]  sh_q,
+    output logic        ram_wr       // the system writes the RAM (or the EEPROM's words) at this clock
 );
     wire ee   = mapper == 2'd3;
     wire sega = mapper == 2'd0 || ee;
@@ -135,5 +136,6 @@ module sms_cart (
         ram_q <= ram[sh_sel ? sh_addr : ram_a];
     end
     assign sh_q  = ram_q;
+    assign ram_wr = !sh_sel && ram_we;
     assign rdata = ee_rd ? {ee_lines[7:2], 1'b1, ee_do} : lo_ram || hi_ram ? ram_q : rom_q;
 endmodule

@@ -34,7 +34,7 @@ enum Reg : uint32_t {
     kFrameCrc = 0x18,    // 4 bytes, read-only: the last frame's CRC-32 (sms_frames.py's pixel format)
     kFrameLines = 0x1C,  // 2 bytes, read-only: the last frame's active lines
     kSdscCount = 0x20,   // 4 bytes, read-only: bytes written to the SDSC console since reset
-    kKeys = 0x24,        // controller 1, 1 pressed: Pause, 2, 1, right, left, down, up (bit 6 to 0)
+    kKeys = 0x24,        // 1 pressed: Reset, Pause, then controller 1: 2, 1, right, left, down, up (bit 7 to 0)
     kKeys2 = 0x25,       // controller 2: 2, 1, right, left, down, up
     kPc = 0x2A,          // 2 bytes, read-only: the CPU's PC
     kRomRoom = 0x2C,     // read-only: the room for the cartridge's ROM, log2
@@ -52,6 +52,7 @@ enum Reg : uint32_t {
     kRomLog2 = 0x50,     // the cartridge's ROM's size, log2 (13 to 22): its banks wrap there
     kMapper = 0x51,      // the cartridge's mapper (Mapper)
     kWaits = 0x54,       // 4 bytes, read-only, with ROM_EXT: clocks the CPU has waited on the ROM since reset
+    kCartWrites = 0x58,  // 4 bytes, read-only: the system's writes to the cartridge's RAM since reset
 };
 
 // sms_cart's mappers.
@@ -115,6 +116,9 @@ public:
     std::vector<uint8_t> sdsc(uint32_t from);
     // The cartridge's RAM, read with the system held in reset or stopped at a limit.
     std::vector<uint8_t> cart_ram();
+    // The system's writes to the cartridge's RAM since reset (not counted while stopped): a battery
+    // game saved when it changes.
+    uint32_t cart_writes();
     // With VIDEO: keeping pace with the display (a frame limit then stops the system at the end of
     // the frame's display window, where it would wait).
     void pace(bool on);

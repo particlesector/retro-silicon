@@ -90,7 +90,7 @@ module sms_sys #(
     logic [1:0]  ctrl;        // 00: bit 0 run, bit 1 hold in reset
     logic [31:0] stop_cycle;  // 04: T-states
     logic [31:0] stop_frame;  // 10
-    logic [6:0]  keys;        // 24: controller 1 and Pause, 1 pressed (sms's `keys`)
+    logic [7:0]  keys;        // 24: controller 1, Pause and Reset, 1 pressed (sms's `keys`)
     logic [5:0]  keys2;       // 25: controller 2
     logic [4:0]  rom_log2;    // 50: the cartridge's ROM's size, log2
     logic [1:0]  mapper;      // 51: its mapper, 0 Sega's, 1 Codemasters', 2 none, 3 Sega's with a 93C46 (sms_cart)
@@ -120,7 +120,7 @@ module sms_sys #(
 
     // ---- The system ----
     logic [15:0] cart_addr, cpu_pc;
-    logic        cart_en, cart_wr, cart_hi_wr, cart_hi, cart_rd, cpu_next;
+    logic        cart_en, cart_wr, cart_hi_wr, cart_hi, cart_rd, cpu_next, cram_wr;
     logic [7:0]  cart_wdata, cart_rdata;
     logic [7:0]  sdsc_data;
     logic        sdsc_valid, sdsc_stop, frame_end, cpu_boundary, cpu_halt;
@@ -185,7 +185,14 @@ module sms_sys #(
         .addr(cart_addr), .wr(cart_wr), .hi_wr(cart_hi_wr), .wdata(cart_wdata), .rdata(cart_rdata), .hi(cart_hi),
         .rom_log2, .mapper, .rom_addr(rom_full), .rom_q,
         .sh_we(rst && sh_cram && s_we && !s_ack), .sh_addr(s_addr[14:0]), .sh_wdata(s_wdata),
-        .sh_sel(rst || at_limit), .sh_q(cart_sh));
+        .sh_sel(rst || at_limit), .sh_q(cart_sh), .ram_wr(cram_wr));
+
+    // The system's writes to the cartridge's RAM since reset (register 58): the host sees a battery
+    // game save when it changes. None while stopped.
+    logic [31:0] cram_writes;
+    always_ff @(posedge clk)
+        if (rst) cram_writes <= '0;
+        else if (cram_wr) cram_writes <= cram_writes + 32'd1;
 
     wire [ROM_LOG2-1:0] rom_a = rom_full[ROM_LOG2-1:0];
     // The CPU drives an address in the cartridge's ROM slots: fetch its byte.
@@ -311,7 +318,7 @@ module sms_sys #(
             5'h06: reg_q = byte_of(frame_crc, r[1:0]);
             5'h07: reg_q = byte_of({23'd0, frame_lines}, r[1:0]);
             5'h08: reg_q = byte_of(sdsc_count, r[1:0]);
-            5'h09: reg_q = byte_of({18'd0, keys2, 1'b0, keys}, r[1:0]);
+            5'h09: reg_q = byte_of({18'd0, keys2, keys}, r[1:0]);
             5'h0A: reg_q = byte_of({cpu_pc, 16'd0}, r[1:0]);
             5'h0B: reg_q = byte_of({16'd0, 8'd15, 8'(ROM_LOG2)}, r[1:0]);
             5'h0C: reg_q = byte_of(snd_crc, r[1:0]);
@@ -324,6 +331,7 @@ module sms_sys #(
             5'h13: reg_q = byte_of(pcm_n, r[1:0]);
             5'h14: reg_q = byte_of({7'd0, gg, 6'd0, mapper, 11'd0, rom_log2}, r[1:0]);
             5'h15: reg_q = byte_of(waits, r[1:0]);
+            5'h16: reg_q = byte_of(cram_writes, r[1:0]);
             5'h17: reg_q = byte_of(snd_crc_r, r[1:0]);
             default: ;
         endcase
@@ -365,7 +373,7 @@ module sms_sys #(
                         5'h00: if (r[1:0] == 2'd0) ctrl <= s_wdata[1:0];
                         5'h01: stop_cycle <= set_byte(stop_cycle, r[1:0], s_wdata);
                         5'h04: stop_frame <= set_byte(stop_frame, r[1:0], s_wdata);
-                        5'h09: if (r[1:0] == 2'd0) keys <= s_wdata[6:0];
+                        5'h09: if (r[1:0] == 2'd0) keys <= s_wdata[7:0];
                                else if (r[1:0] == 2'd1) keys2 <= s_wdata[5:0];
                         5'h0D: if (r[1:0] == 2'd0) vid_pace <= VIDEO && s_wdata[0];
                         5'h0E: vcap_frame <= set_byte(vcap_frame, r[1:0], s_wdata);

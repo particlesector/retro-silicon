@@ -1,6 +1,6 @@
 # Master System
 
-The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM or a 93C46 EEPROM, Codemasters' mapper, or no mapper. With `gg` the same core is a Game Gear (below).
+The Sega Master System: an export Master System II (NTSC), started without a BIOS. The Z80 ([`cpu/z80`](../../components/cpu/z80/)) sits on the console's memory map and port decoding, with its 8 KB of work RAM, the memory control port, the I/O control port with TH and TR, the two joypad ports, Pause and Reset, and the SDSC debug console's port. The VDP (`sms_vdp`, below) draws the picture, raises the frame and line interrupts, and has the V and H counters. The PSG ([`audio/sn76489`](../../components/audio/sn76489/), inside the VDP on the real console) makes the sound. The cartridge is outside the core; `sms_cart` is a cartridge with Sega's mapper and its RAM or a 93C46 EEPROM, Codemasters' mapper, or no mapper. With `gg` the same core is a Game Gear (below).
 
 Module `sms`. **In progress** (S5 of the rig's Master System roadmap). ZEXDOC and ZEXALL ([Maxim's Master System ports](https://github.com/maxim-zhao/zexall-sms)) run on it in the sim, printing to the SDSC console and to cartridge RAM. FluBBa's SMS VDP Test and sverx's SMS Test Suite give MesenCE's frames, and the PSG has MesenCE's state at every write of our own PSG test ROM (below).
 
@@ -47,12 +47,13 @@ A write to the PSG lands a T-state after the Z80's write strobe, at the end of t
 | Port | Bit 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | $DC | 2: down | 2: up | TR-A (1: button 2) | 1: button 1 | 1: right | 1: left | 1: down | 1: up |
-| $DD | TH-B | TH-A | 1 | 1 (no reset button) | TR-B (2: button 2) | 2: button 1 | 2: right | 2: left |
+| $DD | TH-B | TH-A | 1 | Reset (0 pressed) | TR-B (2: button 2) | 2: button 1 | 2: right | 2: left |
 
 Every bit is active low: 0 means pressed (1: is controller 1, 2: is controller 2). A rising TH, A or B, latches the VDP's H counter: a port $3F write that takes a pin from 0 to 1, as an output, or from an output's 0 to an input (which reads 1).
 
 - **Interrupt acknowledge:** the bus floats, so the CPU reads $FF. In IM 0 that is RST $38, and in IM 2 the vector is at I:$FF.
 - **Pause:** Pause is wired to /NMI. Here the VDP samples it once a frame, as its V counter becomes 261, which is where MesenCE's VDP samples it. The Z80 takes /NMI on its rising edge, so a press gives one NMI however long it is held.
+- **Reset:** the Master System's Reset button is no reset: it reads on port $DD's bit 4 (0 pressed), and games that look at it restart themselves, as Gearsystem has it (MesenCE has no Reset button). The Game Gear has none: there the bit stays 1.
 - **The SDSC debug console** is an emulator's port and does nothing on the console itself; port $FD and port $FC read as the joypad ports. Each byte written to port $FD comes out on `sdsc_*`, the way blargg's Game Boy ROMs print over the serial port. A write of 1 to port $FC, the console's "suspend emulation" command, sets `sdsc_stop`. ZEXDOC and ZEXALL send it when they finish.
 
 ## The VDP (`sms_vdp`)
@@ -170,7 +171,7 @@ The ROM is outside, on `rom_addr`/`rom_q`, read a clock after its address comes.
 | `cart_hi_wr` | out | 1 | The cartridge may take writes at `$C000-$FFFF` (work RAM is off) |
 | `cart_rdata` | in | 8 | The cartridge's byte at `cart_addr`, a clock after it came |
 | `cart_hi` | in | 1 | The cartridge maps its RAM at `$C000-$FFFF` |
-| `keys` | in | 7 | Controller 1, 1 pressed: Pause (the Game Gear's Start), 2, 1, right, left, down, up (bit 6 to 0) |
+| `keys` | in | 8 | 1 pressed: Reset (none on the Game Gear), Pause (the Game Gear's Start), then controller 1: 2, 1, right, left, down, up (bit 7 to 0) |
 | `keys2` | in | 6 | Controller 2: 2, 1, right, left, down, up |
 | `sdsc_data`, `sdsc_valid` | out | 8, 1 | A byte written to port $FD |
 | `sdsc_stop` | out | 1 | A write of 1 to port $FC |
@@ -237,6 +238,7 @@ It stops between master ticks, so stopping and starting leave it exactly as if i
 | `0x51` | 1 | The cartridge's mapper: 0 Sega's, 1 Codemasters', 2 none, 3 Sega's with a 93C46 |
 | `0x52` | 1 | Bit 0: a Game Gear (`sms`'s `gg`); written while held in reset. Its frames' CRCs (register `18`) are of its screen, 160 × 144 (register `1C`: 144) |
 | `0x54` | 4 | Read-only, with `ROM_EXT`: clocks the CPU has waited on the ROM since reset |
+| `0x58` | 4 | Read-only: the system's writes to the cartridge's RAM (or its EEPROM's words) since reset, none counted while stopped: a battery game saved when it changes |
 | `0x5C` | 4 | Read-only: the sound's right side's CRC-32, as register `30`'s (the Game Gear's stereo) |
 
 The harness's [`rig::sms`](../../harness/include/rig/sms.hpp) drives it. `rig::sms::zex_test` runs ZEXDOC or ZEXALL and reads the SDSC console's bytes as they come, then cartridge RAM at the end. `rig::sms::frame_test` runs a frame check: it stops at each frame the ROM's input script changes the keys at, then at the golden frame, and reads its CRC and lines, and the sound's CRC to check against the sim's (`harness/golden/sms_audio_crc32.txt`). A golden line can give the cartridge's RAM too, as the Game Boy's do: `sav=` powers up with a battery save (MesenCE's `.sav`, from its start, the rest 0s), `again` runs twice, the second time from the RAM the first run left, as MesenCE keeps a battery save between runs, and `savcrc=` is the CRC-32 of the 32 KB of RAM at the end; a failure reports the frame and the RAM each, as a save can come out right in a frame that differs. `rig::sms::hdmi_test` runs one on HDMI: the input script without pacing, then keeping pace to the golden frame, and takes the video CRC of the display frame showing it.
